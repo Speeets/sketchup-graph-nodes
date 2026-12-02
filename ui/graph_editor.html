@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>GraphNodes — редактор графа</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">GraphNodes</div>
+    <select id="graph-select" title="Граф модели"></select>
+    <input id="graph-name" type="text" placeholder="имя графа">
+    <button id="btn-new" title="Новый граф с сеткой точек и выходом">+ граф</button>
+    <button id="btn-duplicate" title="Дублировать активный граф">копия</button>
+    <button id="btn-delete-graph" title="Удалить граф и его вывод из модели">удалить</button>
+    <button id="btn-apply" class="primary">Применить</button>
+    <button id="btn-preview">Предпросмотр</button>
+    <button id="btn-hide-preview">Скрыть</button>
+    <button id="btn-validate">Проверить</button>
+    <button id="btn-save">Сохранить</button>
+    <button id="btn-reload">Из модели</button>
+    <button id="btn-fit" title="Вписать граф в окно">&#10530;</button>
+    <button id="btn-clear">Удалить вывод</button>
+    <input id="path-input" type="text" size="30" placeholder="путь .json: D:/test/gn_nodes/examples/…">
+    <button id="btn-export">Экспорт JSON</button>
+    <button id="btn-import">Импорт JSON</button>
+    <span class="spacer"></span>
+    <span id="version" class="muted"></span>
+  </header>
+
+  <aside id="palette">
+    <div class="panel-title">Палитра нод</div>
+    <input id="palette-filter" type="text" placeholder="фильтр…">
+    <div id="palette-list"></div>
+  </aside>
+
+  <main id="canvas-wrap">
+    <div id="canvas">
+      <svg id="links"></svg>
+      <div id="nodes"></div>
+      <div id="ghost-link"><svg id="ghost-svg"></svg></div>
+    </div>
+    <div id="toast" class="hidden"></div>
+    <div id="problems" class="hidden"></div>
+  </main>
+
+  <footer id="statusbar">
+    <span id="status-model" class="muted"></span>
+    <span id="status-state" class="muted"></span>
+    <span class="spacer"></span>
+    <span id="status-msg"></span>
+  </footer>
+</div>
+<script src="mock_types.js"></script>
+<script src="mock_bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

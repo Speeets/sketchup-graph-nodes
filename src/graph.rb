@@ -1,0 +1,533 @@
+# frozen_string_literal: true
+
+# DAG графа: ноды, ссылки, топологическая сортировка, детект циклов, валидация,
+# и Run — выполнение с кэшем и разрешением входов.
+
+module GN
+  class Graph
+    attr_reader :id, :name, :nodes, :links
+    # id/name меняются только через UI (переименование графа и создание копии);
+    # вывод в модели привязан к id атрибутами, поэтому смена id не ломает модель.
+    attr_writer :id, :name
+
+    def initialize(id: 'graph-1', name: 'Граф')
+      @id    = id.to_s
+      @name  = name.to_s
+      @nodes = {}
+      @links = []
+    end
+
+    # --- построение -------------------------------------------------------
+
+    def add_node(type, id: nil, params: {}, position: [0, 0])
+      klass = Node.registry[type.to_s]
+      raise UnknownNodeError, "неизвестный тип ноды: #{type}" if klass.nil?
+
+      node_id = unique_id(id || default_id(type))
+      node = klass.new(id: node_id, graph: self, params: params, position: position)
+      @nodes[node_id] = node
+      node
+    end
+
+    def remove_node(node_id)
+      @nodes.delete(node_id.to_s)
+      @links.reject! { |l| l['to']['node'] == node_id.to_s || l['from']['node'] == node_id.to_s }
+      @order = nil
+      self
+    end
+
+    def link(from_node, from_port, to_node, to_port)
+      from = @nodes[from_node.to_s]
+      to   = @nodes[to_node.to_s]
+      raise GraphError, "нет ноды #{from_node}" if from.nil?
+      raise GraphError, "нет ноды #{to_node}" if to.nil?
+
+      from_out = from.output_def(from_port)
+      raise GraphError, "у ноды #{from.id} нет выхода #{from_port}" if from_out.nil?
+
+      to_in = to.input_def(to_port)
+      raise GraphError, "у ноды #{to.id} нет входа #{to_port}" if to_in.nil?
+
+      unless compatible?(from_out['type'], to_in['type'])
+        raise PortError.new(
+          "несовместимые типы портов: #{from.id}.#{from_port} (#{from_out['type']}) → " \
+          "#{to.id}.#{to_port} (#{to_in['type']})",
+          from_node: from.id, from_port: from_port.to_s, to_node: to.id, to_port: to_port.to_s
+        )
+      end
+
+      # Один вход — одна ссылка: прежняя заменяется (как в Blender).
+      @links.reject! { |l| l['to']['node'] == to.id && l['to']['port'] == to_port.to_s }
+      @links << {
+        'from' => { 'node' => from.id, 'port' => from_port.to_s, 'index' => 0 },
+        'to'   => { 'node' => to.id, 'port' => to_port.to_s, 'index' => 0 }
+      }
+      @order = nil
+      self
+    end
+
+    def unlink(node_id, port)
+      @links.reject! { |l| l['to']['node'] == node_id.to_s && l['to']['port'] == port.to_s }
+      @order = nil
+      self
+    end
+
+    def input_link(node_id, port)
+      node_id = node_id.to_s
+      port    = port.to_s
+      @links.find { |l| l['to']['node'] == node_id && l['to']['port'] == port }
+    end
+
+    def outgoing_links(node_id)
+      node_id = node_id.to_s
+      @links.select { |l| l['from']['node'] == node_id }
+    end
+
+    # --- обход ------------------------------------------------------------
+
+    # Ноды-выходы: тип выхода :status (Group Output) либо ноды без исходящих ссылок.
+    def output_nodes
+      explicit = @nodes.values.select { |n| n.output_defs.any? { |d| d['type'] == :status } }
+      return explicit unless explicit.empty?
+
+      @nodes.values.reject { |n| outgoing_links(n.id).any? }
+    end
+
+    # Порядок Кahn + проверка циклов; кэшируется до изменения графа.
+    def order
+      @order ||= compute_order
+    end
+
+    def compute_order
+      indegree   = {}
+      adjacency  = Hash.new { |h, k| h[k] = [] }
+      @nodes.each_key { |id| indegree[id] = 0 }
+
+      @links.each do |link|
+        from = link['from']['node']
+        to   = link['to']['node']
+        next if from == to
+
+        adjacency[from] << to
+        indegree[to] += 1
+      end
+
+      # Стабильный порядок: по позиции ноды, затем по id — перестроение предсказуемо.
+      ready = @nodes.keys.sort_by { |id| node = @nodes[id]; [node.position.to_a[1] || 0, id] }
+      ready = ready.select { |id| indegree[id].zero? }
+      sorted = []
+      until ready.empty?
+        id = ready.shift
+        sorted << id
+        adjacency[id].uniq.each do |next_id|
+          indegree[next_id] -= 1
+          next unless indegree[next_id].zero?
+
+          ready << next_id
+          ready.sort_by! { |x| node = @nodes[x]; [node.position.to_a[1] || 0, x] }
+        end
+      end
+
+      if sorted.length != @nodes.length
+        raise CycleError, "в графе есть цикл: #{cycle_path((@nodes.keys - sorted).first)}"
+      end
+
+      sorted
+    end
+
+    # Возвращает читаемый путь цикла: DFS с раскраской (open/done).
+    def cycle_path(start_id)
+      colors = {}
+      path   = []
+      visit = lambda do |id|
+        colors[id] = :open
+        path.push(id)
+        outgoing_links(id).each do |link|
+          nxt = link['to']['node']
+          next if nxt == id
+
+          if colors[nxt].nil?
+            found = visit.call(nxt)
+            return found if found
+          elsif colors[nxt] == :open
+            return (path.drop(path.index(nxt)) + [nxt]).join(' → ')
+          end
+        end
+        path.pop
+        colors[id] = :done
+        nil
+      end
+      visit.call(start_id) || "#{start_id} → … (замкнутый контур)"
+    end
+
+    # --- валидация (для UI: список проблем, а не исключение) ---------------
+
+    def validate
+      problems = []
+      @nodes.each_value do |node|
+        node.input_defs.each do |defn|
+          next unless defn['required']
+
+          name = defn['name']
+          linked = @links.any? { |l| l['to']['node'] == node.id && l['to']['port'] == name }
+          next if linked
+
+          provided = node.param(name)
+          next unless provided.nil? || provided.to_s.empty?
+
+          problems << "#{node.id}: не подключён обязательный вход «#{defn['label']}»"
+        end
+      end
+      problems << 'в графе нет ноды выхода (Group Output)' if output_nodes.empty?
+      begin
+        order
+      rescue CycleError => e
+        problems << e.message
+      end
+      problems
+    end
+
+    def validate!
+      # Цикл — отдельный класс ошибки: его ловит UI, чтобы подсветить ссылки.
+      order
+      problems = validate
+      raise GraphError, problems.join('; ') unless problems.empty?
+
+      self
+    end
+
+    def run(model: Sketchup.active_model, cache: {}, dry: false)
+      Run.new(self, model, cache, dry: dry)
+    end
+
+    # --- сериализация ------------------------------------------------------
+
+    def to_h
+      {
+        'schema'  => GN::SCHEMA,
+        'id'      => @id,
+        'name'    => @name,
+        'nodes'   => @nodes.values.map(&:to_h),
+        'links'   => @links.map { |l| { 'from' => l['from'].dup, 'to' => l['to'].dup } }
+      }
+    end
+
+    def self.from_h(h)
+      graph = new(id: h['id'] || h[:id] || 'graph-1', name: h['name'] || h[:name] || 'Граф')
+      Array(h['nodes'] || h[:nodes]).each { |nh| graph.import_node(nh) }
+      Array(h['links'] || h[:links]).each do |l|
+        from = l['from'] || l[:from]
+        to   = l['to']   || l[:to]
+        graph.link(from['node'] || from[:node], from['port'] || from[:port],
+                   to['node'] || to[:node], to['port'] || to[:port])
+      end
+      graph
+    end
+
+    def import_node(h)
+      node = Node.from_h(h, self)
+      @nodes[node.id] = node
+      node
+    end
+
+    def dup_graph
+      self.class.from_h(to_h)
+    end
+
+    private
+
+    def unique_id(base)
+      candidate = base
+      suffix = 1
+      while @nodes.key?(candidate)
+        candidate = "#{base}-#{suffix}"
+        suffix += 1
+      end
+      candidate
+    end
+
+    def default_id(type)
+      type.to_s.split('.').last.tr('-', '_')
+    end
+
+    # Совместимость портов: :any пропускает всё; :float принимает :int;
+    # поле (:field_*) принимает константу того же базового типа.
+    def compatible?(from_type, to_type)
+      return true if from_type == to_type
+      return true if from_type == :any || to_type == :any
+      return true if [:float, :int].include?(from_type) && [:float, :int].include?(to_type)
+      return true if to_type == :field_float && [:float, :int].include?(from_type)
+      return true if to_type == :field_vector && [:vector, :vector_mm].include?(from_type)
+      return true if to_type == :vector && from_type == :vector_mm
+      return true if [:vector, :vector_mm].include?(to_type) && from_type == :float
+      return true if to_type == :component && from_type == :geometry
+      return true if to_type == :geometry && [:points, :mesh].include?(from_type)
+
+      false
+    end
+  end
+
+  # Выполнение графа: мемоизация выходов нод + детерминированный рандом.
+  class Run
+    attr_reader :graph, :model, :cache, :evaluated
+
+    # dry_run = true: вычисляем «на черновике», ноды выхода не пишут в модель.
+    # Так работает предпросмотр и любые оценки ради отладки.
+    def initialize(graph, model = Sketchup.active_model, cache = {}, dry: false)
+      @graph     = graph
+      @model     = model
+      @cache     = cache
+      @rands     = {}
+      @evaluated = []
+      @dry       = !!dry
+    end
+
+    def dry?
+      @dry
+    end
+
+    def node_outputs(node)
+      cached = @cache[node.id]
+      return cached unless cached.nil?
+
+      begin
+        raw = node.compute(Ctx.new(self, node))
+      rescue GN::Error
+        raise
+      rescue StandardError => e
+        raise NodeError.new(node, e)
+      end
+
+      @evaluated << node.id
+      outputs = normalize_outputs(node, raw)
+      @cache[node.id] = outputs
+      outputs
+    end
+
+    def value(node, port)
+      link = @graph.input_link(node.id, port)
+      return nil if link.nil?
+
+      source = @graph.nodes[link['from']['node']]
+      raise GraphError, "ссылка ведёт на несуществующую ноду #{link['from']['node']}" if source.nil?
+
+      outputs = node_outputs(source)
+      key = link['from']['port']
+      unless outputs.key?(key)
+        raise PortError.new(
+          "нода #{source.id} вернула выход без порта «#{key}»",
+          from_node: source.id, from_port: key, to_node: node.id, to_port: port.to_s
+        )
+      end
+      outputs[key]
+    end
+
+    # Детерминированный псевдослучай по (нода, элемент, канал, seed).
+    def rand(node, index, channel)
+      key = "#{node.id}|#{index}|#{channel}|#{GN.num(node.param('seed', 0)).to_i}"
+      cached = @rands[key]
+      return cached unless cached.nil?
+
+      @rands[key] = GN.hashed_rand(key)
+    end
+
+    private
+
+    def normalize_outputs(node, raw)
+      names = node.output_defs.map { |d| d['name'] }
+      case raw
+      when Hash
+        raw.each_with_object({}) { |(k, v), acc| acc[k.to_s] = v }
+      when nil
+        names.to_h { |name| [name, nil] }
+      when Array
+        raise PortError, "нода #{node.id} вернула массив вместоHash выходов" if names.length != raw.length
+
+        names.each_with_index.to_h { |name, i| [name, raw[i]] }
+      else
+        raise PortError, "нода #{node.id} должна вернуть #{names.inspect}, получен #{raw.class}" if names.length != 1
+
+        { names.first => raw }
+      end
+    end
+  end
+
+  # Контекст, который нода использует внутри compute.
+  class Ctx
+    attr_reader :run, :node, :model, :graph
+
+    def initialize(run, node)
+      @run   = run
+      @node  = node
+      @model = run.model
+      @graph = node.graph
+    end
+
+    def id
+      @node.id
+    end
+
+    def graph_id
+      @graph ? @graph.id : ''
+    end
+
+    # true, когда граф считается «на черновике» (предпросмотр): ноды выхода
+    # не должны ничего писать в модель.
+    def dry_run?
+      @run.dry?
+    end
+
+    def param(name, default = nil)
+      @node.param(name, default)
+    end
+
+    # Сырое значение входа: ссылка → значение, иначе параметр/дефолт порта.
+    def get(name)
+      value = @run.value(@node, name)
+      return value unless value.nil?
+
+      return @node.param(name) if @node.has_param?(name)
+
+      defn = @node.input_def(name)
+      defn ? defn[:default] : nil
+    end
+
+    def number(name, default = 0.0)
+      GN.num(get(name), default)
+    end
+
+    def integer(name, default = 0, min = nil, max = nil)
+      value = GN.num(get(name), default).to_i
+      value = min if min && value < min
+      value = max if max && value > max
+      value
+    end
+
+    def boolean(name, default = false)
+      value = get(name)
+      case value
+      when nil then default
+      when true, false then value
+      when Numeric then value != 0
+      else
+        %w[true 1 yes да on].include?(value.to_s.strip.downcase)
+      end
+    end
+
+    def string(name, default = '')
+      value = get(name)
+      value.nil? ? default : value.to_s
+    end
+
+    # Вектор в дюймах; порт :vector_mm трактует вход как миллиметры.
+    def vector(name, default = GN::ZERO3)
+      defn = @node.input_def(name)
+      raw  = get(name)
+      return default.dup if raw.nil?
+      return GN.vec(raw.sample(nil), default) if raw.is_a?(Field)
+
+      out = GN.vec(raw, default)
+      defn && defn['type'] == :vector_mm ? out.map { |v| GN.mm(v) } : out
+    end
+
+    def length(name, default = 0.0)
+      defn = @node.input_def(name)
+      raw  = get(name)
+      return default if raw.nil?
+
+      value = GN.num(raw, default)
+      defn && defn['type'] == :length_mm ? GN.mm(value) : value
+    end
+
+    def geometry(name)
+      value = get(name)
+      case value
+      when Geometry then value
+      when nil
+        defn = @node.input_def(name)
+        raise PortError.new(
+          "нода #{@node.id}: не подключён вход «#{(defn && defn['label']) || name}»",
+          to_node: @node.id, to_port: name.to_s
+        )
+      else
+        raise PortError.new("нода #{@node.id}: вход «#{name}» ждёт Geometry, получен #{value.class}",
+                            to_node: @node.id, to_port: name.to_s)
+      end
+    end
+
+    # Разрешает компонент по имени/объекту/выделению.
+    def component(name)
+      value = get(name)
+      case value
+      when Sketchup::ComponentDefinition then value
+      when Sketchup::ComponentInstance   then value.definition
+      when Geometry
+        inst = value.instances.first
+        raise UnknownComponentError, "нода #{@node.id}: в геометрии нет экземпляров компонента" if inst.nil?
+
+        inst.definition
+      else
+        resolve_component_name(value.to_s)
+      end
+    end
+
+    # Поле: константа оборачивается в Field, поле проходит как есть.
+    def field(name, default = nil)
+      value = get(name)
+      return Field.constant(default) if value.nil?
+      return value if value.is_a?(Field)
+
+      defn = @node.input_def(name)
+      if defn && defn['type'] == :field_vector
+        Field.constant(GN.vec(value, GN::ZERO3))
+      else
+        Field.constant(GN.num(value, GN.num(default)))
+      end
+    end
+
+    # Контекст для сэмплирования поля по элементу геометрии.
+    def sample(geometry, index)
+      {
+        index:      index,
+        count:      geometry.element_count,
+        position:   geometry.points[index] || GN::ZERO3,
+        attributes: geometry.attributes,
+        geometry:   geometry,
+        seed:       GN.num(@node.param('seed', 0)).to_i
+      }
+    end
+
+    # Детерминированный рандом ноды для элемента.
+    def rand(index, channel = 'rand')
+      @run.rand(@node, index, channel)
+    end
+
+    def log(message)
+      @run.model.active_view.status_text = "GraphNodes: #{message}" if defined?(UI)
+      message
+    end
+
+    private
+
+    def resolve_component_name(name)
+      name = name.to_s.strip
+      picked = @model.selection.grep(Sketchup::ComponentInstance).first
+      return picked.definition if name.empty? && picked
+
+      if name.empty?
+        raise UnknownComponentError,
+              "нода #{@node.id}: имя компонента не задано и в выделении нет компонента"
+      end
+
+      found = @model.definitions.find { |d| d.name.to_s == name } ||
+              @model.definitions.find { |d| d.name.to_s.casecmp?(name) } ||
+              # SketchUp сам добавляет суффиксы #2, #3 при коллизиях имён.
+              @model.definitions.find { |d| d.name.to_s.split('#').first.casecmp?(name) }
+      return found if found
+
+      raise UnknownComponentError,
+            "нода #{@node.id}: компонент «#{name}» не найден в модели " \
+            "(доступны: #{@model.definitions.map(&:name).first(8).join(', ')})"
+    end
+  end
+end

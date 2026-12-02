@@ -1,0 +1,126 @@
+# Схема графа GraphNodes (schema 1)
+
+Граф — это сериализуемый DAG. Одна запись = один граф; в модели может быть
+несколько графов. Хранение: `model.attribute_dictionary('gn_nodes')['graphs_v1']`
+(JSON-массив таких объектов). Резервные копии и перенос между моделями — файлы
+`.json` (`GN::Serializer.export_model` / `import_file`).
+
+```json
+{
+  "schema": 1,
+  "id": "demo-scatter",
+  "name": "Демо: массив на сетке",
+  "nodes": [
+    { "id": "comp", "type": "gn.input.component",
+      "position": [-520, -120],
+      "params": { "name": "Кирпич 100x50x30" } },
+    { "id": "grid", "type": "gn.points.grid",
+      "position": [-520, 120],
+      "params": { "count_x": 6, "count_y": 4, "dx": 260.0, "dy": 260.0,
+                  "origin": [25045.0, 0.0, 0.0], "angle": 0.0 } },
+    { "id": "rot",  "type": "gn.math.random",
+      "params": { "min": -18.0, "max": 18.0, "seed": 7 } },
+    { "id": "rnd",  "type": "gn.math.random",
+      "params": { "min": 0.0, "max": 1.0, "seed": 11 } },
+    { "id": "map",  "type": "gn.math.map_range",
+      "params": { "from_min": 0.0, "from_max": 1.0, "to_min": 0.7, "to_max": 1.3 } },
+    { "id": "inst", "type": "gn.instances.on_points", "params": { "order": "zyx" } },
+    { "id": "out",  "type": "gn.output.group",
+      "params": { "name": "GraphNodes · Демо массив", "mode": "group" } }
+  ],
+  "links": [
+    { "from": { "node": "comp", "port": "component", "index": 0 },
+      "to":   { "node": "inst", "port": "instance",  "index": 0 } },
+    { "from": { "node": "grid", "port": "geometry",  "index": 0 },
+      "to":   { "node": "inst", "port": "points",    "index": 0 } },
+    { "from": { "node": "rot",  "port": "vector",    "index": 0 },
+      "to":   { "node": "inst", "port": "rotation",  "index": 0 } },
+    { "from": { "node": "rnd",  "port": "value",     "index": 0 },
+      "to":   { "node": "map",  "port": "value",     "index": 0 } },
+    { "from": { "node": "map",  "port": "field",     "index": 0 },
+      "to":   { "node": "inst", "port": "scale",     "index": 0 } },
+    { "from": { "node": "inst", "port": "geometry",  "index": 0 },
+      "to":   { "node": "out",  "port": "geometry",  "index": 0 } }
+  ]
+}
+```
+
+## Правила
+
+- `id` нод уникальны внутри графа; `position` — координаты в холсте, на
+  вычисление не влияют, но задают детерминированный порядок обхода при
+  одинаковых зависимостях.
+- Один вход = одна ссылка: повторная ссылка на тот же вход заменяет прежнюю
+  (как в Geometry Nodes).
+- `params` — только JSON-совместимые значения. Ключ `seed` (число) делает
+  рандом и шум воспроизводимыми.
+- Нода с выходом типа `:status` считается точкой вывода; именно она пишет в
+  модель. Если таких нет, выполняются ноды без исходящих ссылок.
+- Цикл — ошибка `GN::CycleError` с читаемым путём `tr_a → tr_b → tr_a`.
+  Проверка выполняется до любых изменений модели.
+- Несовместимая ссылка — `GN::PortError` с указанием обоих портов;
+  граф не сохраняется в невалидном виде.
+
+## Типы портов
+
+| Тип | Значение в Ruby | Единицы |
+| --- | --- | --- |
+| `:float`, `:int` | `Float` / `Integer` | — |
+| `:bool` | `true` / `false` | — |
+| `:string` | `String` | — |
+| `:vector` | `[x, y, z]` | дюймы (внутренние) |
+| `:vector_mm` | `[x, y, z]` | вход в мм, конверсия на границе |
+| `:length_mm` | `Float` | вход в мм |
+| `:geometry` | `GN::Geometry` | дюймы |
+| `:component` | `Sketchup::ComponentDefinition` | — |
+| `:field_float`, `:field_vector` | `GN::Field` | как у базового типа |
+| `:status` | `String` (отчёт для UI) | — |
+| `:any` | что угодно | — |
+
+Совместимость (`Graph#compatible?`): одинаковый тип; `:any` пропускает всё;
+`int ↔ float`; `float → field_float`; `vector|vector_mm → field_vector`;
+`vector_mm → vector`; `float → vector` (константа по всем осям);
+`geometry → component` (берётся первый экземпляр).
+
+## Модель данных геометрии
+
+`GN::Geometry` — домены и атрибуты, всё в дюймах:
+
+- `points` — `[[x, y, z], ...]`
+- `edges` — `[[i, j], ...]`
+- `faces` — `[[i, j, k, ...], ...]` (индексные циклы; совпадающие вершины
+  SketchUp склеит сам при записи, наш допуск дедупликации 1e-7)
+- `instances` — `{ definition, Geom::Transformation, name }`
+- `attributes` — `{'uv' => [[u, v], ...], 'row' => [...], ...}`, выровнены по
+  индексу домена
+- `notes` — предупреждения, которые нода добавляет честно
+  (например, «поворот применён только к экземплярам»)
+
+Размер домена для полей: `points.length`, либо `instances.length`, если точек
+нет. Поле получает `{ index:, count:, position:, attributes: }`.
+
+## Что происходит при пересборке
+
+1. `GN::Evaluator.rebuild_graphs` проверяет главный поток, иначе откладывает
+   через `UI.start_timer(0, false)`.
+2. `model.start_operation('GraphNodes: …', true)` — один шаг Undo на граф.
+3. Топосорт, вычисление нод с мемоизацией в пределах `GN::Run`.
+4. `GN::Builder.write` удаляет предыдущий контейнер этой же пары
+   `(graph_id, node_id)` и создаёт новый Group/ComponentInstance с
+   атрибутами `gn_nodes:graph_id`, `gn_nodes:out_node`, `gn_nodes:written_at`.
+5. Ошибка в любой ноде → `model.abort_operation`, частичный вывод в модели не
+   остаётся; отчёт содержит класс ошибки и id ноды.
+
+## Dry-run: предпросмотр ничего не пишет
+
+`GN::Run.new(..., dry: true)` (и `graph.run(dry: true)`) помечает вычисление
+как черновик: `ctx.dry_run?` внутри ноды возвращает `true`, и `gn.output.group`
+считает сводку, но не создаёт контейнер. Так работают `Preview.show_graph` и
+`GN::Evaluator.collect_geometry`. Проверка `13_предпросмотр_без_записи`
+считает число корневых объектов до и после: дельта обязана быть нулевой.
+
+Хранилище графов в UI (`GN::UI::Api`) — рабочий список, загруженный из
+`AttributeDictionary`; в модель уходит только по `save`/`apply`. `new_graph`
+создаёт граф сразу со связной парой `gn.points.grid → gn.output.group`,
+`duplicate_graph` копирует граф под новым id, `remove_graph` удаляет граф и
+его контейнеры одной операцией Undo.

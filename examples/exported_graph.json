@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "id": "demo-scatter",
+  "name": "Демо: массив на сетке",
+  "nodes": [
+    {
+      "id": "comp",
+      "type": "gn.input.component",
+      "position": [
+        -520,
+        -120
+      ],
+      "params": {
+        "name": "GN_TEST_BRICK"
+      }
+    },
+    {
+      "id": "grid",
+      "type": "gn.points.grid",
+      "position": [
+        -520,
+        120
+      ],
+      "params": {
+        "count_x": 7,
+        "count_y": 3,
+        "dx": 250.0,
+        "dy": 250.0,
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rot",
+      "type": "gn.math.random",
+      "position": [
+        -260,
+        40
+      ],
+      "params": {
+        "min": -18.0,
+        "max": 18.0,
+        "seed": 7
+      }
+    },
+    {
+      "id": "rnd",
+      "type": "gn.math.random",
+      "position": [
+        -260,
+        220
+      ],
+      "params": {
+        "min": 0.0,
+        "max": 1.0,
+        "seed": 11
+      }
+    },
+    {
+      "id": "map",
+      "type": "gn.math.map_range",
+      "position": [
+        -20,
+        220
+      ],
+      "params": {
+        "from_min": 0.0,
+        "from_max": 1.0,
+        "to_min": 0.7,
+        "to_max": 1.3
+      }
+    },
+    {
+      "id": "inst",
+      "type": "gn.instances.on_points",
+      "position": [
+        240,
+        60
+      ],
+      "params": {
+      }
+    },
+    {
+      "id": "out",
+      "type": "gn.output.group",
+      "position": [
+        520,
+        60
+      ],
+      "params": {
+        "name": "GraphNodes · Демо массив"
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": {
+        "node": "comp",
+        "port": "component",
+        "index": 0
+      },
+      "to": {
+        "node": "inst",
+        "port": "instance",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "grid",
+        "port": "geometry",
+        "index": 0
+      },
+      "to": {
+        "node": "inst",
+        "port": "points",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "rot",
+        "port": "vector",
+        "index": 0
+      },
+      "to": {
+        "node": "inst",
+        "port": "rotation",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "rnd",
+        "port": "value",
+        "index": 0
+      },
+      "to": {
+        "node": "map",
+        "port": "value",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "map",
+        "port": "field",
+        "index": 0
+      },
+      "to": {
+        "node": "inst",
+        "port": "scale",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "inst",
+        "port": "geometry",
+        "index": 0
+      },
+      "to": {
+        "node": "out",
+        "port": "geometry",
+        "index": 0
+      }
+    }
+  ]
+}

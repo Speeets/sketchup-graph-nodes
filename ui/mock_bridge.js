@@ -1,0 +1,185 @@
+/* Mock-мост для разработки интерфейса вне SketchUp.
+   Реализует in-memory версию команд GN::UI::Api, чтобы клики на холсте
+   реально меняли граф. Данные берутся из mock_types.js (его перегенерирует
+   GN::DevTools.dump_snapshot внутри SketchUp). */
+(function () {
+  'use strict';
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  /* ---------------- хранилище графов (аналог AttributeDictionary) --------- */
+
+  var db = {
+    graphs: [],
+    active: null,
+    seed: function () {
+      if (db.graphs.length) { return; }
+      var g = window.GN_MOCK_GRAPH
+        ? clone(window.GN_MOCK_GRAPH)
+        : { schema: 1, id: 'mock-graph', name: 'Mock граф', nodes: [], links: [] };
+      db.graphs = [g];
+      db.active = g.id;
+    },
+    all: function () { db.seed(); return db.graphs; },
+    find: function (id) {
+      db.seed();
+      if (!id) { return db.graphs[0] || null; }
+      for (var i = 0; i < db.graphs.length; i++) { if (db.graphs[i].id === id) { return db.graphs[i]; } }
+      return null;
+    },
+    set: function (graph) {
+      for (var i = 0; i < db.graphs.length; i++) { if (db.graphs[i].id === graph.id) { db.graphs[i] = graph; return; } }
+      db.graphs.push(graph);
+    },
+    drop: function (id) {
+      db.graphs = db.graphs.filter(function (g) { return g.id !== id; });
+      db.active = db.graphs[0] ? db.graphs[0].id : null;
+    },
+    unique: function (base) {
+      var id = base, n = 1;
+      while (db.graphs.some(function (g) { return g.id === id; })) { id = base + '-' + (++n); }
+      return id;
+    }
+  };
+
+  function node(g, id) {
+    for (var i = 0; i < g.nodes.length; i++) { if (g.nodes[i].id === id) { return g.nodes[i]; } }
+    return null;
+  }
+  function types() { return window.GN_MOCK_TYPES || []; }
+  function descriptor(type) {
+    for (var i = 0; i < types().length; i++) { if (types()[i].type === type) { return types()[i]; } }
+    return null;
+  }
+  function nextNodeId(g, type) {
+    var base = String(type).split('.').pop(), id = base, n = 1;
+    while (node(g, id)) { id = base + '-' + (++n); }
+    return id;
+  }
+  function defaults(type) {
+    var d = descriptor(type), params = {};
+    if (!d) { return params; }
+    (d.inputs || []).forEach(function (port) { if (port.default !== undefined) { params[port.name] = port.default; } });
+    return params;
+  }
+  function problemsFor(g) {
+    var problems = [];
+    if (!g) { return ['графа нет']; }
+    g.nodes.forEach(function (n) {
+      var d = descriptor(n.type);
+      if (!d) { problems.push(n.id + ': неизвестный тип ' + n.type); return; }
+      (d.inputs || []).forEach(function (port) {
+        if (!port.required) { return; }
+        var linked = g.links.some(function (l) { return l.to.node === n.id && l.to.port === port.name; });
+        var value = n.params && n.params[port.name];
+        if (!linked && (value === undefined || value === '')) {
+          problems.push(n.id + ': не подключён обязательный вход «' + port.label + '»');
+        }
+      });
+    });
+    if (!g.nodes.some(function (n) { var d = descriptor(n.type); return d && (d.outputs || []).some(function (o) { return o.type === 'status'; }); })) {
+      problems.push('в графе нет ноды выхода (Group Output)');
+    }
+    return problems;
+  }
+  function state() {
+    return { model: 'browser-mock', su: 'mock (без SketchUp)', root_entities: 0, managed: [],
+             selection: 0, preview: false,
+             graphs: db.all().map(function (g) { return { id: g.id, name: g.name, nodes: g.nodes.length, links: g.links.length }; }) };
+  }
+  function listPayload(extra) {
+    var payload = { ok: true, graphs: db.all(), active: db.active, state: state() };
+    for (var key in extra) { if (extra.hasOwnProperty(key)) { payload[key] = extra[key]; } }
+    return payload;
+  }
+
+  window.GN_MOCK = {
+    reset: function () { db.graphs = []; db.active = null; },
+    run: function (cmd, args) {
+      args = args || {};
+      var g = db.find(args.graph);
+
+      if (cmd === 'node_types') {
+        var cats = [];
+        types().forEach(function (t) { if (cats.indexOf(t.category) < 0) { cats.push(t.category); } });
+        return { ok: true, categories: cats.sort(), types: types() };
+      }
+      if (cmd === 'hello') { return { ok: true, version: 'mock', su: 'mock', bridge: 'gn' }; }
+      if (cmd === 'dom_report' || cmd === 'client_error') { return { ok: true }; }
+      if (cmd === 'graphs' || cmd === 'reload') { return listPayload(); }
+      if (cmd === 'graph') { return { ok: !!g, graph: g, problems: problemsFor(g) }; }
+      if (cmd === 'state') { return { ok: true, state: state() }; }
+      if (cmd === 'validate') { return { ok: problemsFor(g).length === 0, problems: problemsFor(g), graph: g }; }
+
+      if (!g) { return { ok: false, unknown: 'граф не найден: ' + args.graph }; }
+
+      if (cmd === 'set_param') {
+        var target = node(g, args.node);
+        if (!target) { return { ok: false, unknown: 'нода не найдена: ' + args.node }; }
+        target.params = target.params || {};
+        target.params[args.param] = args.value;
+        return { ok: true, graph: g, problems: problemsFor(g), note: 'params: ' + args.param };
+      }
+      if (cmd === 'move_node') {
+        var moved = node(g, args.node);
+        if (moved) { moved.position = [args.x || 0, args.y || 0]; }
+        return { ok: true, graph: g };
+      }
+      if (cmd === 'add_node') {
+        var id = nextNodeId(g, args.type);
+        g.nodes.push({ id: id, type: args.type, position: [args.x || 0, args.y || 0], params: defaults(args.type) });
+        return { ok: true, graph: g, problems: problemsFor(g), note: 'нода ' + id + ' добавлена' };
+      }
+      if (cmd === 'remove_node') {
+        g.nodes = g.nodes.filter(function (n) { return n.id !== args.node; });
+        g.links = g.links.filter(function (l) { return l.to.node !== args.node && l.from.node !== args.node; });
+        return { ok: true, graph: g, problems: problemsFor(g), note: 'нода удалена' };
+      }
+      if (cmd === 'link') {
+        var kept = g.links.filter(function (l) { return l.to.node !== args.to.node || l.to.port !== args.to.port; });
+        kept.push({ from: args.from, to: args.to, index: 0 });
+        g.links = kept;
+        return { ok: true, graph: g, problems: problemsFor(g), note: 'связь добавлена' };
+      }
+      if (cmd === 'unlink') {
+        g.links = g.links.filter(function (l) { return !(l.to.node === args.node && l.to.port === args.port); });
+        return { ok: true, graph: g, problems: problemsFor(g), note: 'связь снята' };
+      }
+      if (cmd === 'rename_graph') {
+        g.name = args.name || g.name;
+        return { ok: true, graph: g, problems: problemsFor(g), text: 'имя обновлено' };
+      }
+      if (cmd === 'new_graph') {
+        var name = args.name || 'Новый граф';
+        var fresh = {
+          schema: 1, id: db.unique('graph'), name: name,
+          nodes: [
+            { id: 'grid', type: 'gn.points.grid', position: [-260, 0], params: { count_x: 4, count_y: 4, dx: 250, dy: 250 } },
+            { id: 'out', type: 'gn.output.group', position: [180, 0], params: { name: 'GraphNodes · ' + name, mode: 'group' } }
+          ],
+          links: [{ from: { node: 'grid', port: 'geometry' }, to: { node: 'out', port: 'geometry' }, index: 0 }]
+        };
+        db.active = fresh.id;
+        db.set(fresh);
+        return listPayload({ graph: fresh, problems: [], note: 'граф ' + fresh.id + ' создан' });
+      }
+      if (cmd === 'duplicate_graph') {
+        var copy = clone(g);
+        copy.id = db.unique(g.id + '-copy');
+        copy.name = g.name + ' (копия)';
+        db.active = copy.id;
+        db.set(copy);
+        return listPayload({ graph: copy, note: 'копия ' + copy.id });
+      }
+      if (cmd === 'remove_graph') {
+        db.drop(g.id);
+        return listPayload({ note: 'граф удалён' });
+      }
+      if (cmd === 'apply' || cmd === 'preview' || cmd === 'hide_preview' || cmd === 'save' ||
+          cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {
+        return listPayload({ text: cmd + ' — mock (Ruby недоступен)' });
+      }
+      return { ok: false, unknown: 'неизвестная команда: ' + cmd };
+    }
+  };
+})();

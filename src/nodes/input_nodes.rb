@@ -1,0 +1,101 @@
+# frozen_string_literal: true
+
+# Ноды входа: выделение из модели, компонент по имени, примитивы, константы.
+
+module GN
+  module Nodes
+    # Выделение / компонент из модели => Geometry.
+    # Группы читаются как меш (без взрыва и без изменения модели), экземпляры
+    # компонентов сохраняются как экземпляры.
+    class ModelSelection < GN::Node
+      register 'gn.input.selection', label: 'Selection (выделение)', category: 'Вход'
+
+      input 'use_selection', type: :bool, default: true, label: 'Брать выделение'
+      input 'component', type: :component, default: '', label: 'Компонент (имя)'
+      output 'geometry', type: :geometry, label: 'Геометрия'
+
+      def compute(ctx)
+        selection = ctx.model.selection
+        if ctx.boolean('use_selection', true) && selection.length.positive?
+          geometry = GN::Geometry.new
+          GN::Builder.read_entities(selection.to_a, Geom::Transformation.new, geometry)
+          return { 'geometry' => geometry } unless geometry.empty?
+        end
+
+        geometry = GN::Geometry.new
+        definition = ctx.component('component')
+        geometry.instances << GN::Instance.new(definition, Geom::Transformation.new, definition.name)
+        { 'geometry' => geometry }
+      end
+    end
+
+    # Компонент по имени => порт :component для Instance on Points.
+    class ComponentInfo < GN::Node
+      register 'gn.input.component', label: 'Component (по имени)', category: 'Вход'
+
+      input 'name', type: :string, default: '', label: 'Имя компонента'
+      output 'component', type: :component, label: 'Компонент'
+      output 'name', type: :string, label: 'Имя'
+
+      def compute(ctx)
+        definition = ctx.component('name')
+        { 'component' => definition, 'name' => definition.name.to_s }
+      end
+    end
+
+    # Параметрический параллелепипед. Грани с внешней навигацией (CCW снаружи).
+    class BoxPrimitive < GN::Node
+      register 'gn.input.box', label: 'Box', category: 'Вход'
+
+      input 'size_x', type: :length_mm, default: 100.0, label: 'Длина X, мм'
+      input 'size_y', type: :length_mm, default: 100.0, label: 'Ширина Y, мм'
+      input 'size_z', type: :length_mm, default: 100.0, label: 'Высота Z, мм'
+      input 'origin', type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
+      output 'geometry', type: :geometry, label: 'Геометрия'
+
+      def compute(ctx)
+        sx = ctx.length('size_x', 100.0)
+        sy = ctx.length('size_y', 100.0)
+        sz = ctx.length('size_z', 100.0)
+        ox, oy, oz = ctx.vector('origin')
+        sx = 1e-4 if sx.abs < 1e-4
+        sy = 1e-4 if sy.abs < 1e-4
+        sz = 1e-4 if sz.abs < 1e-4
+
+        geometry = GN::Geometry.new
+        [
+          [ox,     oy,     oz], [ox + sx, oy,     oz], [ox + sx, oy + sy, oz], [ox,     oy + sy, oz],
+          [ox,     oy,     oz + sz], [ox + sx, oy, oz + sz], [ox + sx, oy + sy, oz + sz], [ox, oy + sy, oz + sz]
+        ].each { |point| geometry.add_point(point) }
+
+        [
+          [0, 3, 2, 1], # низ
+          [4, 5, 6, 7], # верх
+          [0, 1, 5, 4], # перед
+          [1, 2, 6, 5], # право
+          [2, 3, 7, 6], # зад
+          [3, 0, 4, 7]  # лево
+        ].each { |loop| geometry.add_face(loop) }
+
+        { 'geometry' => geometry }
+      end
+    end
+
+    # Константа: число или вектор. Тип задаётся параметром, единицы — мм для вектора.
+    class ValueConstant < GN::Node
+      register 'gn.input.value', label: 'Value (число/вектор)', category: 'Вход'
+
+      input 'number', type: :float, default: 0.0, label: 'Число'
+      input 'vector', type: :vector_mm, default: [0, 0, 0], label: 'Вектор, мм'
+      output 'float', type: :float, label: 'Число'
+      output 'vector', type: :vector, label: 'Вектор (дюймы)'
+
+      def compute(ctx)
+        {
+          'float'  => ctx.number('number', 0.0),
+          'vector' => ctx.vector('vector')
+        }
+      end
+    end
+  end
+end

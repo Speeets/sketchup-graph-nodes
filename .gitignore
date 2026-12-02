@@ -1,0 +1,7 @@
+# SketchUp / Windows
+*.skp
+*.skb
+Thumbs.db
+desktop.ini
+*.log
+tmp/

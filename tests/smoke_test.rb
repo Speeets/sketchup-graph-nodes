@@ -1,0 +1,383 @@
+# frozen_string_literal: true
+
+# Смоук-тест вертикального среза. Запускается внутри SketchUp:
+#
+#   load 'D:/test/gn_nodes/gn_nodes.rb'
+#   require 'json'
+#   puts JSON.pretty_generate(GN::SmokeTest.run)
+#
+# Возвращает Hash-отчёт (JSON-совместимый), ничего не печатает сам.
+# Модель не сохраняет. Финальное состояние: один демонстрационный контейнер,
+# всё остальное отменено через model.undo.
+
+require 'json'
+require 'tempfile'
+
+module GN
+  module SmokeTest
+    BRICK = 'GN_TEST_BRICK'
+
+    class << self
+      def run(model: Sketchup.active_model)
+        results = []
+
+        check(results, '01_загрузка_и_типы') do
+          types = GN.graph_types
+          raise "типов нод меньше 12: #{types.length}" if types.length < 12
+
+          { 'node_types' => types.length }
+        end
+
+        check(results, '02_юниты_box_1000mm') do
+          graph = Graph.new(id: 't-units', name: 't-units')
+          box = graph.add_node('gn.input.box', id: 'box', params: { 'size_x' => 1000.0, 'size_y' => 500.0, 'size_z' => 250.0 })
+          graph.add_node('gn.output.debug', id: 'dbg')
+          graph.link('box', 'geometry', 'dbg', 'geometry')
+          geometry = GN::Evaluator.collect_geometry(graph, model: model)
+          raise 'box не дал геометрии' if geometry.nil?
+
+          min, max = geometry.bounds
+          sx = GN.to_mm(max[0] - min[0])
+          sy = GN.to_mm(max[1] - min[1])
+          sz = GN.to_mm(max[2] - min[2])
+          unless (sx - 1000).abs < 0.01 && (sy - 500).abs < 0.01 && (sz - 250).abs < 0.01
+            raise "габарит не в мм: #{sx.round(3)}×#{sy.round(3)}×#{sz.round(3)}"
+          end
+
+          raise "граней не 6: #{geometry.faces.length}" if geometry.faces.length != 6
+          { 'bbox_mm' => [sx.round(2), sy.round(2), sz.round(2)] }
+        end
+
+        check(results, '03_поля_детерминированы') do
+          graph = GN.demo_graph(model: model, component_name: ensure_brick_name(model))
+          first  = sample_fields(graph, model)
+          second = sample_fields(graph, model)
+          raise "поле random не различается по индексам: #{first['random'].first(4)}" if first['random'].uniq.length < 5
+          raise "random не детерминирован: #{first['random'].first(3)} vs #{second['random'].first(3)}" if first['random'] != second['random']
+          raise "map range 0.5 → #{first['mapped']}" if (first['mapped'] - 1.0).abs > 1e-9
+          raise 'шум не детерминирован' if first['noise'] != second['noise']
+
+          { 'random' => first['random'].first(3).map { |v| v.round(4) }, 'mapped_0_5' => first['mapped'] }
+        end
+
+        check(results, '04_json_roundtrip_файл') do
+          graph = GN.demo_graph(model: model, component_name: ensure_brick_name(model))
+          path = File.join(ENV['TEMP'] || Dir.tmpdir, 'gn_roundtrip.json')
+          GN::Serializer.save_json_file(path, graph)
+          back = GN::Serializer.load_json_file(path)
+          raise 'to_h не совпал после round-trip' unless back.to_h == graph.to_h
+
+          rebuilt = Graph.from_h(::JSON.parse(::JSON.generate(graph.to_h)))
+          raise 'round-trip через JSON.parse не совпал' unless rebuilt.to_h == graph.to_h
+
+          { 'nodes' => back.nodes.length, 'links' => back.links.length, 'path' => path }
+        end
+
+        check(results, '05_хранение_в_модели') do
+          graph = GN.demo_graph(model: model, component_name: ensure_brick_name(model))
+          GN::Serializer.dump(model, [graph])
+          loaded = GN::Serializer.load(model)
+          raise "графов прочитано #{loaded.length}" if loaded.length != 1
+          raise 'атрибут-словарь вернул другой граф' unless loaded.first.to_h == graph.to_h
+
+          { 'dict' => GN::DICT, 'key' => GN::Serializer.key, 'bytes' => model.attribute_dictionary(GN::DICT)[GN::Serializer.key].to_s.length }
+        end
+
+        graph = GN.demo_graph(model: model,
+                              component_name: BRICK,
+                              origin_mm: GN::BuilderHelpers.clear_origin_mm(model))
+        ensure_brick_definition(model)
+
+        check(results, '06_пересборка_и_количество') do
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise "отчёт не ok: #{report.inspect}" unless report['ok']
+
+          count = managed_instance_count(model)
+          raise "экземпляров #{count}, ожидалось 15" if count != 15
+
+          { 'instances' => count, 'status' => Array(report.dig('graphs', 0, 'outputs')).first&.dig('value') }
+        end
+
+        check(results, '07_изоляция_липкой_геометрии') do
+          # Замер «до/после» внутри одного вызова: пользователь не может менять
+          # модель посреди синхронного выполнения Ruby, значит дельта — только наша.
+          before_total = root_total(model)
+          before_user  = user_geometry_signature(model)
+          before_containers = managed_containers(model).length
+
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise "пересборка упала: #{report.inspect}" unless report['ok']
+
+          after_total = root_total(model)
+          # Первый запуск добавляет контейнер (+1), повторный заменяет его (0):
+          # лишнего мусора в корне быть не должно в обоих случаях.
+          expected_growth = before_containers.zero? ? 1 : 0
+          grew = after_total - before_total
+          if grew != expected_growth
+            raise "дельта корня #{grew} вместо #{expected_growth} (контейнеров до: #{before_containers})"
+          end
+
+          containers = managed_containers(model)
+          raise "контейнеров #{containers.length}" if containers.length != 1
+
+          inside = containers.first.entities
+          inside_count = inside.length
+          stray = inside.count { |e| !e.is_a?(Sketchup::ComponentInstance) }
+          raise "внутри контейнера есть не-инстансы: #{stray}" if stray.positive?
+
+          unchanged = user_geometry_signature(model) == before_user
+          raise 'геометрия пользователя изменилась (слипание/разрезание)' unless unchanged
+
+          # Второй сценарий: контейнера нет вовсе -> пересборка обязана добавить ровно один.
+          model.start_operation('GraphNodes: тестовая очистка', true)
+          GN::Builder.erase_previous(model, graph.id, GN::BuilderHelpers::DEMO_NODE_ID)
+          model.commit_operation
+          empty_base = root_total(model)
+          GN::Evaluator.rebuild(graph, model: model)
+          grew_first = root_total(model) - empty_base
+          raise "первое создание добавило #{grew_first} вместо 1" unless grew_first == 1
+
+          { 'added_root_entities' => grew, 'isolated_inside' => inside_count,
+            'first_creation_growth' => grew_first, 'user_geometry_untouched' => true }
+        end
+
+        check(results, '08_идемпотентность_пересборки') do
+          before = managed_containers(model).length
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise 'вторая пересборка упала' unless report['ok']
+
+          containers = managed_containers(model)
+          raise "контейнеров стало #{containers.length} (было #{before})" if containers.length != before
+          count = managed_instance_count(model)
+          raise "экземпляров после повторной пересборки: #{count}" if count != 15
+
+          { 'containers' => containers.length, 'instances' => count }
+        end
+
+        check(results, '09_детерминизм_трансформаций') do
+          first = instance_matrices(model)
+          GN::Evaluator.rebuild(graph, model: model)
+          second = instance_matrices(model)
+          raise 'трансформации экземпляров поменялись без изменения параметров' if first.sort != second.sort
+
+          { 'compared' => first.length }
+        end
+
+        check(results, '10_кэш_однократного_выполнения') do
+          run = Run.new(graph, model)
+          graph.output_nodes.each { |node| run.node_outputs(node) }
+          first = run.evaluated.dup
+          graph.output_nodes.each { |node| run.node_outputs(node) }
+          raise 'повторный вызов перевыполнил ноды' if run.evaluated.length != first.length
+          raise "выполнено #{first.length} нод при #{graph.nodes.length}" if first.length != graph.nodes.length
+
+          { 'nodes_evaluated' => first.length }
+        end
+
+        check(results, '11_цикл_в_графе') do
+          cyclic = Graph.new(id: 't-cycle', name: 't-cycle')
+          cyclic.add_node('gn.geometry.transform', id: 'tr_a')
+          cyclic.add_node('gn.geometry.transform', id: 'tr_b')
+          cyclic.add_node('gn.output.group', id: 'out')
+          cyclic.link('tr_b', 'geometry', 'tr_a', 'geometry')
+          cyclic.link('tr_a', 'geometry', 'tr_b', 'geometry')
+          cyclic.link('tr_b', 'geometry', 'out', 'geometry')
+          report = GN::Evaluator.rebuild(cyclic, model: model)
+          raise "цикл не пойман: #{report.inspect}" if report['ok']
+          raise "ожидался CycleError, получен #{report['error']}" if report['error'] != 'CycleError'
+
+          { 'message' => report['message'] }
+        end
+
+        check(results, '12_несовместимый_порт') do
+          bad = Graph.new(id: 't-bad', name: 't-bad')
+          bad.add_node('gn.input.value', id: 'val')
+          bad.add_node('gn.instances.on_points', id: 'inst')
+          begin
+            bad.link('val', 'float', 'inst', 'points')
+            raise 'link не отклонил float → geometry'
+          rescue GN::PortError => e
+            raise 'PortError не содержит привязку к портам' unless e.to_node == 'inst' && e.from_port == 'float'
+
+            { 'rejected' => e.message }
+          end
+        end
+
+        check(results, '13_ошибка_компонента') do
+          broken = GN.demo_graph(model: model, component_name: 'ЕТОГО_КОМПОНЕНТА_НЕТ')
+          report = GN::Evaluator.rebuild(broken, model: model)
+          raise 'ожидалась ошибка' if report['ok']
+          unless report['message'].to_s.include?('не найден')
+            raise "непонятная ошибка: #{report['message']}"
+          end
+          still_there = managed_containers(model).length
+          raise "после ошибки в модели остался частичный вывод (#{still_there})" unless still_there == 1
+
+          { 'error' => report['message'][0, 120] }
+        end
+
+        check(results, '14_undo_откатывает_всё') do
+          # Проверка в одном синхронном блоке: между rebuild и undo пользователь
+          # не вставит свою операцию, значит с стека снимается именно наш шаг.
+          before = managed_containers(model).map(&:entityID).sort
+          GN::Evaluator.rebuild(graph, model: model)
+          during = managed_containers(model).map(&:entityID).sort
+          raise 'пересборка не пересоздала контейнер' if during == before
+          raise "контейнеров после пересборки: #{during.length}" if during.length != 1
+
+          Sketchup.undo
+          restored = managed_containers(model).map(&:entityID).sort
+          raise "undo не вернул прежнее состояние: #{before.inspect} → #{during.inspect} → #{restored.inspect}" unless restored == before
+
+          { 'container_before' => before.first, 'container_after_rebuild' => during.first,
+            'restored_by_undo' => restored.first }
+        end
+
+        check(results, '15_overlay_предпросмотр') do
+          shown = GN::Preview.show_graph(graph)
+          raise 'overlay не принял геометрию' unless shown.to_i.positive?
+          raise 'overlay не зарегистрирован в model.overlays' unless GN::Preview.registered?
+          raise 'overlay выключен' unless GN::Preview.overlay.enabled?
+
+          registered = Sketchup.active_model.overlays.to_a.find { |o| (o.name rescue '') == GN::Preview::OVERLAY_NAME }
+          raise 'в менеджере нет нашего объекта' if registered.nil?
+
+          { 'shown' => shown, 'enabled' => true, 'overlays_total' => Sketchup.active_model.overlays.length }
+        end
+
+        check(results, '16_нагрузка_1000_экземпляров') do
+          heavy = GN.demo_graph(model: model, component_name: BRICK,
+                                origin_mm: GN::BuilderHelpers.clear_origin_mm(model),
+                                cols: 50, rows: 20)
+          started = Time.now
+          report = GN::Evaluator.rebuild(heavy, model: model)
+          took = Time.now - started
+          raise "пересборка 1000 экземпляров упала: #{report.inspect}" unless report['ok']
+
+          count = managed_instance_count(model)
+          raise "экземпляров #{count}, ожидалось 1000" if count != 1000
+          raise "медленно: #{took.round(2)} c" if took > 10
+
+          # Убираем тяжёлый вывод детерминированно, не трогая стек Undo
+          # (в модели параллельно может работать пользователь).
+          model.start_operation('GraphNodes: очистка тестового вывода', true)
+          removed = GN::Builder.erase_previous(model, heavy.id, GN::BuilderHelpers::DEMO_NODE_ID)
+          model.commit_operation
+          raise "не удалён тяжёлый вывод (#{removed})" unless removed == 1
+
+          { 'instances' => count, 'seconds' => took.round(3), 'cleaned' => removed }
+        end
+
+        check(results, '17_финальное_демо_в_модели') do
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise 'финальная пересборка упала' unless report['ok']
+
+          { 'instances' => managed_instance_count(model),
+            'containers' => managed_containers(model).map(&:name) }
+        end
+
+        check(results, '18_очистка_предпросмотра') do
+          GN::Preview.hide
+          GN::Preview.unregister
+          { 'registered' => GN::Preview.registered?, 'visible' => GN::Preview.visible? }
+        end
+
+        failed = results.reject { |r| r['pass'] }
+        {
+          'pass'   => failed.empty?,
+          'checks' => results.length,
+          'failed' => failed.map { |r| r['name'] },
+          'model'  => {
+            'title'    => (model.title || File.basename(model.path.to_s)),
+            'su'       => Sketchup.version.to_s,
+            'ruby'     => RUBY_VERSION,
+            'entities' => model.entities.length
+          },
+          'results' => results
+        }
+      end
+
+      private
+
+      def check(results, name)
+        payload = yield
+        results << { 'name' => name, 'pass' => true, 'detail' => payload }
+      rescue StandardError => e
+        results << { 'name' => name, 'pass' => false,
+                     'error' => "#{e.class}: #{e.message}",
+                     'backtrace' => Array(e.backtrace).first(3) }
+      end
+
+      # Все корневые сущности, включая контейнеры графа: дельта показывает,
+      # сколько объектов добавила пересборка.
+      def root_total(model)
+        model.entities.length
+      end
+
+      # Отпечаток геометрии пользователя: класс, число вложенных сущностей,
+      # габарит в мм. Контейнеры графа исключены: если граф «слипается» с
+      # моделью или режет грани пользователя, отпечаток изменится.
+      def user_geometry_signature(model)
+        model.entities.reject { |entity| GN::Serializer.managed?(entity) }.map do |entity|
+          inner = entity.respond_to?(:entities) ? entity.entities.length : 0
+          bounds = begin
+            bb = entity.bounds
+            bb.empty? ? nil : [
+              GN.to_mm(bb.min.x).round(1), GN.to_mm(bb.min.y).round(1), GN.to_mm(bb.min.z).round(1),
+              GN.to_mm(bb.max.x).round(1), GN.to_mm(bb.max.y).round(1), GN.to_mm(bb.max.z).round(1)
+            ]
+          rescue StandardError
+            nil
+          end
+          [entity.class.name, inner, bounds]
+        end.sort
+      end
+
+      def managed_containers(model)
+        model.entities.select do |entity|
+          (entity.is_a?(Sketchup::Group) || entity.is_a?(Sketchup::ComponentInstance)) &&
+            entity.get_attribute(GN::DICT, 'out_node') == GN::BuilderHelpers::DEMO_NODE_ID
+        end
+      end
+
+      def managed_instance_count(model)
+        managed_containers(model).sum { |container| container.entities.grep(Sketchup::ComponentInstance).length }
+      end
+
+      def instance_matrices(model)
+        managed_containers(model).flat_map do |container|
+          container.entities.grep(Sketchup::ComponentInstance).map { |i| i.transformation.to_a.map { |v| v.round(6) } }
+        end
+      end
+
+      # Считает значения полей напрямую, минуя запись в модель.
+      def sample_fields(graph, model)
+        node = graph.nodes['rot']
+        raise 'в демо-графе нет ноды rot' if node.nil?
+
+        ctx = Ctx.new(Run.new(graph, model), node)
+        random_values = Array.new(10) { |index| ctx.rand(index, 'scalar') }
+        mapped = GN.remap(0.5, 0.0, 1.0, 0.7, 1.3, true)
+        noise = Array.new(3) { |index| GN.value_noise(index * 0.37, index * 0.21, 7) }
+        { 'random' => random_values, 'mapped' => mapped, 'noise' => noise }
+      end
+
+      def ensure_brick_name(_model)
+        BRICK
+      end
+
+      # Кирпичик для тестов пересоздаётся: гарантируем имя без суффикса #N
+      # и корректную геометрию 100×50×30 мм.
+      def ensure_brick_definition(model)
+        model.start_operation('GraphNodes: тестовый компонент', true)
+        begin
+          GN::BuilderHelpers.ensure_brick(model, BRICK)
+          model.commit_operation
+        rescue StandardError
+          model.abort_operation
+          raise
+        end
+      end
+    end
+  end
+end

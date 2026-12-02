@@ -1,0 +1,316 @@
+# frozen_string_literal: true
+
+# API-слой редактора графа. Работает без UI: его же вызывают тесты и консоль.
+#
+# Каждый метод принимает Hash и возвращает Hash вида {ok: ..., ...}, который
+# сериализуется в JSON для JS-холста. Работает с рабочими копиями графов
+# (GN::UI::Api.graphs); источник истины — AttributeDictionary модели, туда
+# пишет save/apply.
+
+module GN
+  module UI
+    module Api
+      MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node
+                    new_graph duplicate_graph remove_graph].freeze
+
+      # Единственный список команд, которые мост пропускает к Api. Всё, чего
+      # здесь нет, возвращается как ошибка, а не как NoMethodError.
+      COMMANDS = %w[node_types graphs graph state validate
+                    set_param add_node remove_node move_node link unlink
+                    rename_graph new_graph duplicate_graph remove_graph
+                    apply preview hide_preview save reload
+                    export import clear_output].freeze
+
+      class << self
+        def dispatch(command, payload)
+          payload = {} if payload.nil?
+          payload = payload.transform_keys(&:to_s) if payload.is_a?(Hash)
+
+          return fail(unknown: "неизвестная команда: #{command}") unless COMMANDS.include?(command.to_s)
+
+          send(command.to_s, payload)
+        rescue GN::Error => e
+          fail(error: e.class.name.split('::').last, message: e.message)
+        rescue StandardError => e
+          fail(error: e.class.name.split('::').last, message: e.message,
+               backtrace: Array(e.backtrace).first(3))
+        end
+
+        # --- чтение -------------------------------------------------------
+
+        def node_types(_payload = {})
+          grouped = GN::Node.registry.values.group_by(&:category)
+          {
+            'ok' => true,
+            'categories' => grouped.keys.sort,
+            'types' => GN::Node.registry.values.map(&:descriptor)
+          }
+        end
+
+        def graphs(_payload = {})
+          graphs_payload
+        end
+
+        def graphs_payload(_payload = {})
+          {
+            'ok' => true,
+            'graphs' => store.map { |graph| graph.to_h },
+            'active' => store.first&.id,
+            'state' => state_payload
+          }
+        end
+
+        def graph(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          { 'ok' => true, 'graph' => target.to_h, 'problems' => target.validate }
+        end
+
+        def state(_payload = {})
+          { 'ok' => true, 'state' => state_payload }
+        end
+
+        def validate(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          problems = target.validate
+          { 'ok' => problems.empty?, 'problems' => problems, 'graph' => target.to_h }
+        end
+
+        # --- изменение ----------------------------------------------------
+
+        def set_param(payload)
+          target = find_graph(payload['graph'])
+          node   = target&.nodes&.[](payload['node'].to_s)
+          return fail(unknown: "нода не найдена: #{payload['node']}") if node.nil?
+
+          node.set_param(payload['param'].to_s, payload['value'])
+          ok_payload(target, note: "параметр #{payload['param']} обновлён")
+        end
+
+        def move_node(payload)
+          target = find_graph(payload['graph'])
+          node   = target&.nodes&.[](payload['node'].to_s)
+          return fail(unknown: "нода не найдена: #{payload['node']}") if node.nil?
+
+          node.position = [GN.num(payload['x']), GN.num(payload['y'])]
+          { 'ok' => true, 'graph' => target.to_h }
+        end
+
+        def add_node(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          node = target.add_node(payload['type'].to_s,
+                                 id: payload['id'],
+                                 params: payload['params'] || {},
+                                 position: [GN.num(payload['x']), GN.num(payload['y'])])
+          ok_payload(target, note: "нода #{node.id} добавлена")
+        end
+
+        def remove_node(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          target.remove_node(payload['node'].to_s)
+          ok_payload(target, note: "нода #{payload['node']} удалена")
+        end
+
+        def link(payload)
+          target = find_graph(payload['graph'])
+          from   = payload['from'] || {}
+          to     = payload['to'] || {}
+          target.link(from['node'], from['port'], to['node'], to['port'])
+          ok_payload(target, note: "связь #{from['node']}.#{from['port']} → #{to['node']}.#{to['port']}")
+        end
+
+        def unlink(payload)
+          target = find_graph(payload['graph'])
+          target.unlink(payload['node'], payload['port'])
+          ok_payload(target, note: "вход #{payload['node']}.#{payload['port']} освобождён")
+        end
+
+        def rename_graph(payload)
+          target = find_graph(payload['graph'])
+          target.name = payload['name'].to_s
+          ok_payload(target, note: 'граф переименован')
+        end
+
+        # Новый граф: сразу с сеткой точек и выходом, чтобы кнопка «Применить»
+        # дала результат без ручных связей.
+        def new_graph(payload)
+          name  = payload['name'].to_s
+          name  = 'Новый граф' if name.empty?
+          index = store.length + 1
+          id    = (payload['id'].to_s.empty? ? "graph-#{index}" : payload['id'].to_s)
+          id = "#{id}-#{index}" while store.any? { |graph| graph.id == id }
+
+          graph = GN::Graph.new(id: id, name: name)
+          grid  = graph.add_node('gn.points.grid', id: 'grid', position: [-260, 0],
+                                 params: { 'count_x' => 4, 'count_y' => 4, 'dx' => 250.0, 'dy' => 250.0 })
+          graph.add_node('gn.output.group', id: 'out', position: [180, 0],
+                         params: { 'name' => "GraphNodes · #{name}", 'mode' => 'group' })
+          graph.link('grid', 'geometry', 'out', 'geometry')
+          store << graph
+          { 'ok' => true, 'graph' => graph.to_h, 'graphs' => store.map(&:to_h), 'active' => graph.id,
+            'problems' => graph.validate, 'note' => "граф #{graph.id} создан" }
+        end
+
+        def duplicate_graph(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          copy = target.dup_graph
+          base = "#{target.id}-copy"
+          index = 1
+          copy_id = base
+          while store.any? { |graph| graph.id == copy_id }
+            copy_id = "#{base}-#{index += 1}"
+          end
+          copy.id   = copy_id
+          copy.name = "#{target.name} (копия)"
+          store << copy
+          { 'ok' => true, 'graph' => copy.to_h, 'graphs' => store.map(&:to_h), 'active' => copy.id,
+            'note' => "копия #{copy.id}" }
+        end
+
+        # Удаляет граф из хранилища и его вывод из модели — одной операцией Undo.
+        def remove_graph(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          model   = Sketchup.active_model
+          removed = 0
+          model.start_operation('GraphNodes: удаление графа', true)
+          target.nodes.each_value { |node| removed += GN::Builder.erase_previous(model, target.id, node.id) }
+          store.delete(target)
+          persist
+          model.commit_operation
+          { 'ok' => true, 'removed_nodes' => removed, 'graphs' => store.map(&:to_h),
+            'active' => store.first&.id, 'state' => state_payload,
+            'note' => "граф #{target.id} удалён, контейнеров снято: #{removed}" }
+        end
+
+        # --- выполнение ---------------------------------------------------
+
+        def apply(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          target.validate!
+          report = GN::Evaluator.rebuild(target)
+          persist if report['ok']
+          { 'ok' => !!report['ok'], 'report' => report, 'text' => GN::Evaluator.format_report(report),
+            'graph' => target.to_h, 'state' => state_payload }
+        end
+
+        def preview(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          count = GN::Preview.show_graph(target)
+          { 'ok' => true, 'shown' => count, 'text' => "Предпросмотр: #{count} элементов без записи в модель" }
+        end
+
+        def hide_preview(_payload = {})
+          GN::Preview.hide
+          { 'ok' => true, 'text' => 'Предпросмотр выключен' }
+        end
+
+        def clear_output(payload)
+          target = find_graph(payload['graph'])
+          model  = Sketchup.active_model
+          model.start_operation('GraphNodes: удаление вывода', true)
+          removed = target ? target.nodes.values.sum do |node|
+                              GN::Builder.erase_previous(model, target.id, node.id)
+                            end : 0
+          model.commit_operation
+          { 'ok' => true, 'removed' => removed, 'state' => state_payload,
+            'text' => "Удалено контейнеров: #{removed}" }
+        end
+
+        # --- хранение -----------------------------------------------------
+
+        def save(_payload = {})
+          count = persist
+          { 'ok' => true, 'saved' => count, 'text' => "Графов сохранено в модели: #{count}" }
+        end
+
+        def reload(_payload = {})
+          @graphs = GN::Serializer.load(Sketchup.active_model)
+          graphs_payload
+        end
+
+        def export(payload)
+          path = payload['path'].to_s
+          return fail(message: 'не указан путь для экспорта') if path.empty?
+
+          graph = find_graph(payload['graph'])
+          if graph
+            GN::Serializer.save_json_file(path, graph)
+          else
+            GN::Serializer.export_model(Sketchup.active_model, path)
+          end
+          { 'ok' => true, 'path' => path, 'size' => (File.size(path) rescue nil) }
+        end
+
+        def import(payload)
+          path = payload['path'].to_s
+          return fail(message: 'не указан файл') if path.empty? || !File.exist?(path)
+
+          graphs = GN::Serializer.import_file(path)
+          graphs.each do |graph|
+            index = store.index { |existing| existing.id == graph.id }
+            index ? store[index] = graph : store << graph
+          end
+          persist
+          graphs_payload
+        end
+
+        private
+
+        def store
+          @graphs = GN::Serializer.load(Sketchup.active_model) if @graphs.nil? || @graphs.empty?
+          @graphs
+        end
+
+        def find_graph(id)
+          return store.first if id.nil? || id.to_s.empty?
+
+          store.find { |graph| graph.id == id.to_s }
+        end
+
+        def persist
+          GN::Serializer.dump(Sketchup.active_model, store)
+        end
+
+        def ok_payload(target, note: nil)
+          { 'ok' => true, 'graph' => target.to_h, 'problems' => target.validate, 'note' => note }
+        end
+
+        def state_payload
+          model = Sketchup.active_model
+          {
+            'model' => File.basename((model.path rescue '').to_s),
+            'su' => Sketchup.version.to_s,
+            'root_entities' => model.entities.length,
+            'managed' => model.entities.select { |entity| GN::Serializer.managed?(entity) }.map do |entity|
+              { 'name' => entity.name.to_s,
+                'instances' => (entity.entities.grep(Sketchup::ComponentInstance).length rescue 0) }
+            end,
+            'selection' => model.selection.length,
+            'graphs' => store.map { |graph| { 'id' => graph.id, 'name' => graph.name,
+                                              'nodes' => graph.nodes.length, 'links' => graph.links.length } },
+            'preview' => GN::Preview.visible?
+          }
+        end
+
+        def fail(extra)
+          { 'ok' => false }.merge(extra.transform_keys(&:to_s))
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,136 @@
+# frozen_string_literal: true
+
+# Базовый класс ноды + реестр типов + описание портов.
+
+module GN
+  class Node
+    @registry = {}
+    @inputs   = []
+    @outputs  = []
+
+    class << self
+      attr_reader :registry
+
+      def register(type_id, label: nil, category: 'Общее')
+        @type_id  = type_id.to_s
+        @label    = label || @type_id
+        @category = category
+        @inputs   = superclass.respond_to?(:port_defs) ? superclass.port_defs(:input).dup : []
+        @outputs  = superclass.respond_to?(:port_defs) ? superclass.port_defs(:output).dup : []
+        Node.registry[@type_id] = self
+        self
+      end
+
+      attr_reader :type_id, :label, :category
+
+      # type: :float :int :bool :string :vector :vector_mm :length_mm :angle_deg
+      #       :geometry :component :field_float :field_vector :matrix :selection
+      def input(name, type:, default: nil, label: nil, field: false, required: false)
+        @inputs << {
+          'name'     => name.to_s,
+          'type'     => type.to_sym,
+          'default'  => default,
+          'label'    => label || name.to_s,
+          'field'    => field,
+          'required' => required
+        }
+      end
+
+      def output(name, type:, label: nil)
+        @outputs << { 'name' => name.to_s, 'type' => type.to_sym, 'label' => label || name.to_s }
+      end
+
+      def port_defs(kind)
+        (kind == :input ? @inputs : @outputs) || []
+      end
+
+      def inputs
+        @inputs || []
+      end
+
+      def outputs
+        @outputs || []
+      end
+
+      def descriptor
+        {
+          'type'     => @type_id,
+          'label'    => @label,
+          'category' => @category,
+          'inputs'   => @inputs,
+          'outputs'  => @outputs
+        }
+      end
+    end
+
+    attr_accessor :id, :params, :graph, :position
+
+    def initialize(id:, graph: nil, params: {}, position: [0, 0])
+      @id       = id
+      @graph    = graph
+      @params   = params || {}
+      @position = position
+    end
+
+    def input_defs
+      self.class.inputs
+    end
+
+    def output_defs
+      self.class.outputs
+    end
+
+    def input_def(name)
+      input_defs.find { |d| d['name'] == name.to_s }
+    end
+
+    def output_def(name)
+      output_defs.find { |d| d['name'] == name.to_s }
+    end
+
+    # Параметры приходят из JSON (строковые ключи) и из Ruby (символьные).
+    def param(name, default = nil)
+      key = name.to_s
+      return @params[key] if @params.key?(key)
+      return @params[name] if @params.key?(name)
+
+      default
+    end
+
+    def set_param(name, value)
+      @params[name.to_s] = value
+      self
+    end
+
+    def has_param?(name)
+      @params.key?(name.to_s) || @params.key?(name)
+    end
+
+    # Переопределяется нодой. Обязан вернуть Hash: имя выхода => значение.
+    def compute(_ctx)
+      raise NotImplementedError, "#{self.class.type_id} не реализует compute"
+    end
+
+    def to_h
+      {
+        'id'       => @id,
+        'type'     => self.class.type_id,
+        'position' => @position,
+        'params'   => @params
+      }
+    end
+
+    def self.from_h(h, graph)
+      type = (h['type'] || h[:type]).to_s
+      klass = Node.registry[type]
+      raise UnknownNodeError, "неизвестный тип ноды: #{type}" if klass.nil?
+
+      klass.new(
+        id: (h['id'] || h[:id]).to_s,
+        graph: graph,
+        params: (h['params'] || h[:params] || {}),
+        position: (h['position'] || [0, 0])
+      )
+    end
+  end
+end

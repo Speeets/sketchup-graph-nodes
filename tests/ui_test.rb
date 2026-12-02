@@ -1,0 +1,408 @@
+# frozen_string_literal: true
+
+# Тесты слоя редактора (GN::UI::Api + окно). Запускается внутри SketchUp:
+#
+#   load 'D:/test/gn_nodes/gn_nodes.rb'
+#   load 'D:/test/gn_nodes/tests/ui_test.rb'
+#   puts JSON.pretty_generate(GN::UiTest.run)
+#
+# Тестирует ровно те же команды, которые шлёт JS-холст, поэтому окно для
+# большинства проверок не нужно. Модель не сохраняется: в конце тесты удаляют
+# свои графы из хранилища и свой вывод из модели.
+#
+# Проверка DOM-состояния страницы асинхронная (CEF грузится отдельно), она в
+# GN::UiTest.dom_verdict — её вызывает GN::Report.write вторым шагом.
+
+require 'json'
+
+module GN
+  module UiTest
+    SCRATCH = 'gn-ui-test'.freeze
+
+    class << self
+      def run(model: Sketchup.active_model)
+        results = []
+        api = GN::UI::Api
+        baseline = root_total(model)
+        signature = user_geometry_signature(model)
+
+        check(results, '01_реестр_команд') do
+          unknown = api.dispatch('нет_такой_команды', {})
+          raise 'неизвестная команда не отклонена' if unknown['ok'] || unknown['unknown'].to_s.empty?
+
+          missing = GN::UI::Api::COMMANDS.reject { |cmd| api.respond_to?(cmd, true) }
+          raise "команды нет в Api: #{missing.join(', ')}" unless missing.empty?
+
+          declared = %w[node_types graphs graph state validate set_param add_node remove_node
+                        move_node link unlink rename_graph new_graph duplicate_graph remove_graph
+                        apply preview hide_preview save reload export import clear_output]
+          extra = GN::UI::Api::COMMANDS - declared
+          raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
+
+          { 'commands' => GN::UI::Api::COMMANDS.length, 'unknown_rejected' => true }
+        end
+
+        check(results, '02_дескрипторы_палитры') do
+          payload = api.dispatch('node_types', {})
+          types = payload['types'] || []
+          raise "типов меньше 20: #{types.length}" if types.length < 20
+
+          ids = types.map { |t| t['type'] }
+          raise 'дубли типов в палитре' if ids.uniq.length != ids.length
+
+          broken = types.reject do |t|
+            t['type'].to_s.start_with?('gn.') && !t['label'].to_s.empty? &&
+              !t['category'].to_s.empty? && t['inputs'].is_a?(Array) && t['outputs'].is_a?(Array) &&
+              (t['inputs'] + t['outputs']).all? { |p| p['name'] && p['label'] && p['type'] }
+          end
+          raise "битые дескрипторы: #{broken.map { |t| t['type'] }}" unless broken.empty?
+
+          { 'types' => types.length, 'categories' => payload['categories'].length }
+        end
+
+        check(results, '03_чтение_модели_и_статус') do
+          payload = api.dispatch('reload', {})
+          raise 'reload не вернул графы' unless payload['graphs'].is_a?(Array)
+
+          payload['graphs'].each do |graph|
+            raise "граф без id/nodes/links: #{graph.keys}" unless graph['id'] && graph['nodes'] && graph['links']
+          end
+
+          state = payload['state'] || {}
+          needed = %w[model su root_entities managed selection graphs preview]
+          lack = needed - state.keys
+          raise "в статусе нет полей: #{lack.join(', ')}" unless lack.empty?
+
+          { 'graphs' => payload['graphs'].length, 'state_keys' => state.keys.sort }
+        end
+
+        scratch = nil
+        check(results, '04_новый_граф') do
+          payload = api.dispatch('new_graph', { 'name' => 'Тест UI' })
+          raise 'new_graph не прошёл' unless payload['ok']
+          raise 'граф не стал активным' unless payload['active'] == payload['graph']['id']
+          raise 'проблемы у нового графа' unless payload['problems'].to_a.empty?
+          raise 'в новом графе нет ноды выхода' unless payload['graph']['nodes'].any? { |n| n['type'] == 'gn.output.group' }
+          raise 'связь grid → out не создана' if payload['graph']['links'].empty?
+
+          scratch = api.send(:find_graph, payload['graph']['id'])
+          scratch.id = SCRATCH
+          { 'nodes' => payload['graph']['nodes'].length, 'links' => payload['graph']['links'].length,
+            'graphs' => payload['graphs'].length }
+        end
+
+        check(results, '05_параметры_связи_и_типы') do
+          set = api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => 'grid', 'param' => 'count_x', 'value' => 3 })
+          raise 'set_param count_x не прошёл' unless set['ok']
+          set2 = api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => 'grid', 'param' => 'count_y', 'value' => 2 })
+          raise 'set_param count_y не прошёл' unless set2['ok']
+          params = set2['graph']['nodes'].find { |n| n['id'] == 'grid' }['params']
+          raise "параметры не применились: #{params.values_at('count_x', 'count_y')}" if params['count_x'] != 3 || params['count_y'] != 2
+
+          bad = api.dispatch('link', { 'graph' => SCRATCH,
+                                       'from' => { 'node' => 'out', 'port' => 'status' },
+                                       'to' => { 'node' => 'grid', 'port' => 'dx' } })
+          raise 'несовместимая ссылка не отклонена' if bad['ok']
+          raise "ожидался PortError, получен #{bad['error']}" unless bad['error'] == 'PortError'
+
+          move = api.dispatch('move_node', { 'graph' => SCRATCH, 'node' => 'grid', 'x' => -400, 'y' => 40 })
+          raise 'move_node не прошёл' unless move['ok']
+          raise 'позиция не сохранилась' unless move['graph']['nodes'].find { |n| n['id'] == 'grid' }['position'] == [-400, 40]
+
+          rename = api.dispatch('rename_graph', { 'graph' => SCRATCH, 'name' => 'Тест UI (переименован)' })
+          raise 'rename_graph не прошёл' unless rename['ok']
+
+          { 'grid' => [params['count_x'], params['count_y']], 'port_error' => bad['message'].to_s[0, 60] }
+        end
+
+        check(results, '06_применение_из_ui') do
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply не прошёл: #{applied['message'] || applied['error']}" unless applied['ok']
+
+          containers = managed_containers(model, SCRATCH)
+          raise "контейнеров не один: #{containers.length}" if containers.length != 1
+
+          points = containers.first.entities.grep(Sketchup::ConstructionPoint).length
+          raise "точек не 6: #{points}" if points != 6
+          raise 'в отчёте нет числа 6' unless applied['text'].to_s.include?('6')
+          raise 'state.managed не показывает контейнер' if applied['state']['managed'].empty?
+
+          bb = containers.first.bounds
+          sx = GN.to_mm(bb.max.x - bb.min.x)
+          sy = GN.to_mm(bb.max.y - bb.min.y)
+          raise "габарит не в мм: #{sx.round(1)}×#{sy.round(1)}" if (sx - 500).abs > 0.5 || (sy - 250).abs > 0.5
+
+          { 'points' => points, 'bbox_mm' => [sx.round(1), sy.round(1)],
+            'text' => applied['text'].to_s.lines.first.to_s.strip[0, 70] }
+        end
+
+        check(results, '07_идемпотентность_apply') do
+          2.times { api.dispatch('apply', { 'graph' => SCRATCH }) }
+          containers = managed_containers(model, SCRATCH)
+          raise "контейнеров накопилось: #{containers.length}" if containers.length != 1
+          raise 'контейнер не имеет entityID' if containers.first.entityID.zero?
+
+          { 'containers' => containers.length,
+            'points' => containers.first.entities.grep(Sketchup::ConstructionPoint).length }
+        end
+
+        check(results, '08_ошибка_ноды_откат') do
+          error_id = 'gn-ui-test-err'
+          created = api.dispatch('new_graph', { 'id' => error_id, 'name' => 'Тест ошибки' })
+          raise 'тестовый граф ошибки не создан' unless created['ok']
+
+          api.dispatch('add_node', { 'graph' => error_id, 'type' => 'gn.input.component', 'id' => 'comp', 'x' => -700, 'y' => 240 })
+          api.dispatch('add_node', { 'graph' => error_id, 'type' => 'gn.instances.on_points', 'id' => 'inst', 'x' => -180, 'y' => 240 })
+          api.dispatch('unlink', { 'graph' => error_id, 'node' => 'out', 'port' => 'geometry' })
+          api.dispatch('set_param', { 'graph' => error_id, 'node' => 'comp', 'param' => 'name', 'value' => 'GN_НЕТ_ТАКОГО' })
+          api.dispatch('link', { 'graph' => error_id, 'from' => { 'node' => 'comp', 'port' => 'component' },
+                                 'to' => { 'node' => 'inst', 'port' => 'instance' } })
+          api.dispatch('link', { 'graph' => error_id, 'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                 'to' => { 'node' => 'inst', 'port' => 'points' } })
+          api.dispatch('link', { 'graph' => error_id, 'from' => { 'node' => 'inst', 'port' => 'geometry' },
+                                 'to' => { 'node' => 'out', 'port' => 'geometry' } })
+
+          applied = api.dispatch('apply', { 'graph' => error_id })
+          raise 'apply с битым компонентом должен упасть' if applied['ok']
+          message = (applied['message'] || applied['text']).to_s
+          raise 'в ответе нет текста ошибки' if message.empty?
+          raise 'в отчёте нет имени ноды comp' unless message.include?('comp')
+          raise 'частичный вывод остался в модели' if managed_containers(model, error_id).any?
+
+          api.dispatch('remove_graph', { 'graph' => error_id })
+          { 'error' => message.lines.first.to_s.strip[0, 90], 'containers_left' => managed_containers(model, error_id).length }
+        end
+
+        check(results, '09_связь_заменяет_связь') do
+          box = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.input.box', 'id' => 'box', 'x' => -700, 'y' => 0 })
+          raise 'box не добавлен' unless box['ok']
+          first = api.dispatch('link', { 'graph' => SCRATCH, 'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                         'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'первая связь не создана' unless first['ok']
+          second = api.dispatch('link', { 'graph' => SCRATCH, 'from' => { 'node' => 'box', 'port' => 'geometry' },
+                                          'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'вторая связь не заменила первую' unless second['ok']
+
+          into = second['graph']['links'].select { |l| l['to']['node'] == 'out' && l['to']['port'] == 'geometry' }
+          raise "на входе больше одной связи: #{into.length}" if into.length != 1
+          raise 'ссылка ведёт не на box' unless into.first['from']['node'] == 'box'
+
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise 'apply с box не прошёл' unless applied['ok']
+          container = managed_containers(model, SCRATCH).first
+          raise 'контейнер после box не найден' if container.nil?
+          faces = container.entities.grep(Sketchup::Face).length
+          raise "граней не 6: #{faces}" if faces != 6
+          raise "мусор с сетки остался: #{container.entities.grep(Sketchup::ConstructionPoint).length}" if container.entities.grep(Sketchup::ConstructionPoint).length.positive?
+
+          unlinked = api.dispatch('unlink', { 'graph' => SCRATCH, 'node' => 'out', 'port' => 'geometry' })
+          raise 'unlink не сработал' unless unlinked['ok']
+          raise 'связь осталась' if unlinked['graph']['links'].any? { |l| l['to']['node'] == 'out' }
+          raise 'unlink не показал проблему обязательного входа' if unlinked['problems'].to_a.empty?
+
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => 'box' })
+          relinked = api.dispatch('link', { 'graph' => SCRATCH, 'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                            'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'grid → out не восстановился' unless relinked['ok']
+          raise 'граф снова невалиден' unless relinked['problems'].to_a.empty?
+
+          { 'links_per_input' => into.length, 'faces_after_box' => faces,
+            'problems_after_unlink' => unlinked['problems'].length }
+        end
+
+        copy = nil
+        check(results, '10_копия_графа') do
+          dup = api.dispatch('duplicate_graph', { 'graph' => SCRATCH })
+          raise 'duplicate_graph не прошёл' unless dup['ok']
+          raise 'id копии совпадает с оригиналом' if dup['graph']['id'] == SCRATCH
+          raise 'копия не стала активной' unless dup['active'] == dup['graph']['id']
+          raise 'в копии другое число нод' unless dup['graph']['nodes'].length == api.send(:find_graph, SCRATCH).nodes.length
+
+          removed = api.dispatch('remove_graph', { 'graph' => dup['graph']['id'] })
+          raise 'remove_graph копии не прошёл' unless removed['ok']
+          raise 'копия осталась в хранилище' if removed['graphs'].any? { |g| g['id'] == dup['graph']['id'] }
+
+          copy = dup['graph']['id']
+          { 'copy_id' => copy, 'graphs_after' => removed['graphs'].length }
+        end
+
+        check(results, '11_экспорт_импорт_файла') do
+          path = File.join(ENV['TEMP'] || Dir.tmpdir, 'gn_ui_graph.json')
+          exported = api.dispatch('export', { 'graph' => SCRATCH, 'path' => path })
+          raise 'экспорт не прошёл' unless exported['ok']
+          raise 'файл пустой' if exported['size'].to_i < 100
+
+          dumped = api.send(:find_graph, SCRATCH).to_h
+          api.dispatch('remove_graph', { 'graph' => SCRATCH })
+          imported = api.dispatch('import', { 'path' => path })
+          raise 'импорт не прошёл' unless imported['ok']
+          restored = imported['graphs'].find { |g| g['id'] == SCRATCH }
+          raise 'граф не восстановился из файла' if restored.nil?
+          raise 'round-trip изменил граф' unless restored == dumped
+
+          scratch = api.send(:find_graph, SCRATCH)
+          { 'bytes' => exported['size'], 'nodes' => restored['nodes'].length, 'identical' => true }
+        end
+
+        check(results, '12_хранение_в_модели') do
+          saved = api.dispatch('save', {})
+          raise 'save не прошёл' unless saved['ok']
+          raw = model.attribute_dictionary(GN::DICT, false)
+          raise "словарь #{GN::DICT} не создан" if raw.nil?
+          payload = raw[GN::Serializer.key]
+          raise "ключ #{GN::Serializer.key} пустой" if payload.to_s.empty?
+          raise 'тестового графа нет в модели' unless payload.include?(SCRATCH)
+
+          reloaded = api.dispatch('reload', {})
+          raise 'после reload графа нет' unless reloaded['graphs'].any? { |g| g['id'] == SCRATCH }
+          { 'bytes' => payload.to_s.length, 'graphs' => reloaded['graphs'].length }
+        end
+
+        check(results, '13_предпросмотр_без_записи') do
+          before = root_total(model)
+          shown = api.dispatch('preview', { 'graph' => SCRATCH })
+          raise 'preview не прошёл' unless shown['ok']
+          raise 'предпросмотр пустой' if shown['shown'].to_i.zero?
+          raise 'preview записал в модель: %+d' % (root_total(model) - before) if root_total(model) != before
+          raise 'оверлей не включён' unless GN::Preview.visible?
+
+          hidden = api.dispatch('hide_preview', {})
+          raise 'hide_preview не прошёл' unless hidden['ok']
+          raise 'предпросмотр остался видимым' if GN::Preview.visible?
+
+          { 'shown' => shown['shown'], 'root_delta' => 0 }
+        end
+
+        check(results, '14_один_шаг_undo_на_apply') do
+          api.dispatch('apply', { 'graph' => SCRATCH })
+          before = managed_containers(model, SCRATCH).map(&:entityID)
+          raise 'до отмены контейнера нет' if before.empty?
+
+          Sketchup.undo
+          after = managed_containers(model, SCRATCH)
+          raise 'undo снял не нашу операцию: контейнеров осталось %d' % after.length unless after.empty?
+
+          restored = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise 'повторный apply после undo не прошёл' unless restored['ok']
+          { 'undone_containers' => before.length, 'rebuilt' => managed_containers(model, SCRATCH).length }
+        end
+
+        check(results, '15_окно_редактора') do
+          dialog = GN::UI::Dialog.show
+          raise 'окно не открылось' if dialog.nil? || !dialog.visible?
+          raise 'файл интерфейса не найден' unless File.exist?(GN::UI::Dialog::HTML)
+
+          assets = ['graph_editor.html', 'app.js', 'styles.css', 'mock_bridge.js'].map do |file|
+            [file, File.exist?(File.join(GN::UI::Dialog::UI_DIR, file))]
+          end
+          missing = assets.reject { |_file, exist| exist }.map(&:first)
+          raise "нет файлов интерфейса: #{missing.join(', ')}" unless missing.empty?
+
+          { 'visible' => true, 'assets' => assets.length,
+            'bridge_commands' => GN::UI::Dialog.commands.length,
+            'js_errors' => GN::UI::Dialog.client_errors.length }
+        end
+
+        check(results, '16_изолированность_модели') do
+          containers = managed_containers(model, SCRATCH)
+          inside = containers.sum { |container| container.entities.length }
+          delta = root_total(model) - baseline
+          raise "в корень попало лишнее: %+d при контейнерах %d" % [delta, containers.length] if delta > containers.length
+          raise 'наша геометрия не спрятана в контейнер' if inside.zero?
+          raise 'геометрия пользователя изменилась' unless user_geometry_signature(model) == signature
+
+          { 'root_delta' => delta, 'inside_container' => inside, 'user_geometry_untouched' => true }
+        end
+
+        check(results, '17_уборка_за_собой') do
+          removed = api.dispatch('remove_graph', { 'graph' => SCRATCH })
+          raise 'remove_graph не прошёл' unless removed['ok']
+          raise 'вывод графа не удалён' if managed_containers(model, SCRATCH).any?
+
+          left = api.dispatch('save', {})
+          raise 'сохранение хранилища не прошлось' unless left['ok']
+          still = GN::Serializer.load(model).map(&:id)
+          raise "тестовый граф остался в модели: #{still}" if still.include?(SCRATCH)
+          raise 'корень не вернулся к исходному размеру: %+d' % (root_total(model) - baseline) if root_total(model) > baseline
+
+          { 'root_after' => root_total(model), 'root_before' => baseline, 'graphs_left' => still.length }
+        end
+
+        failed = results.reject { |r| r['pass'] }
+        {
+          'pass'   => failed.empty?,
+          'suite'  => 'ui',
+          'checks' => results.length,
+          'failed' => failed.map { |r| r['name'] },
+          'model'  => {
+            'title'    => (model.title || File.basename(model.path.to_s)),
+            'su'       => Sketchup.version.to_s,
+            'ruby'     => RUBY_VERSION,
+            'entities' => model.entities.length
+          },
+          'results' => results
+        }
+      end
+
+      # Вердикт по состоянию CEF-страницы. Асинхронный: вызывать вторым шагом,
+      # после GN::UI::Dialog.probe, когда цикл событий обработает ответ холста.
+      def dom_verdict
+        reports = GN::UI::Dialog.dom_reports
+        return { 'pass' => false, 'error' => 'холст ещё не отчитался: дождитесь dom_report' } if reports.empty?
+
+        last = reports.last
+        errors = GN::UI::Dialog.client_errors
+        problems = []
+        problems << "нодов на холсте: #{last['nodes']}" if last['nodes'].to_i.zero?
+        problems << "связей на холсте: #{last['links']}" if last['links'].to_i.zero?
+        problems << "палитра пуста: #{last['palette']}" if last['palette'].to_i.zero?
+        problems << "редакторов параметров нет: #{last['editors']}" if last['editors'].to_i.zero?
+        problems << "JS-ошибок: #{errors.length}: #{errors.map { |e| e['message'] }.uniq.join(' / ')}" unless errors.empty?
+        problems << "graph не активен" if last['active'].to_s.empty?
+
+        { 'pass' => problems.empty?, 'problems' => problems, 'report' => last,
+          'commands' => GN::UI::Dialog.commands.length, 'js_errors' => errors.length }
+      end
+
+      private
+
+      def check(results, name)
+        payload = yield
+        results << { 'name' => name, 'pass' => true, 'detail' => payload }
+      rescue StandardError => e
+        results << { 'name' => name, 'pass' => false,
+                     'error' => "#{e.class}: #{e.message}",
+                     'backtrace' => Array(e.backtrace).first(3) }
+      end
+
+      def managed_containers(model, graph_id)
+        model.entities.select do |entity|
+          GN::Serializer.managed?(entity) &&
+            entity.get_attribute(GN::DICT, 'graph_id').to_s == graph_id.to_s
+        end
+      end
+
+      def root_total(model)
+        model.entities.length
+      end
+
+      # Отпечаток геометрии пользователя: только класс, число вложенных сущностей
+      # и габарит в мм. Контейнеры графов исключены.
+      def user_geometry_signature(model)
+        model.entities.reject { |entity| GN::Serializer.managed?(entity) }.map do |entity|
+          inner = entity.respond_to?(:entities) ? entity.entities.length : 0
+          bounds = begin
+            bb = entity.bounds
+            bb.empty? ? nil : [
+              GN.to_mm(bb.min.x).round(1), GN.to_mm(bb.min.y).round(1), GN.to_mm(bb.min.z).round(1),
+              GN.to_mm(bb.max.x).round(1), GN.to_mm(bb.max.y).round(1), GN.to_mm(bb.max.z).round(1)
+            ]
+          rescue StandardError
+            :no_bounds
+          end
+          [entity.class.name, inner, bounds]
+        end
+      end
+    end
+  end
+end
