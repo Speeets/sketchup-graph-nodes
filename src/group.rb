@@ -96,7 +96,7 @@ module GN
     # внешнего Group-нода и сбрасывает его кэш.
     def revision
       payload = ::JSON.generate([@id, @name, @inputs, @outputs, @graph.to_h])
-      GN.fnv1a(payload).to_s(16)
+      GN::Native.fnv1a(payload).to_s(16)
     end
 
     private

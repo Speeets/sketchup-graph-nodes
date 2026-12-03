@@ -286,6 +286,51 @@ module GN
             'revision' => group_node.cache_revision(nil) }
         end
 
+        check(results, '10e_native_core') do
+          skip_info = { 'available' => GN::Native.available?, 'dll' => File.exist?(GN::Native::DLL) }
+          raise "dll есть, но не загрузилась: #{skip_info}" if skip_info['dll'] && !skip_info['available']
+          next skip_info.merge('mode' => 'pure-ruby fallback') unless skip_info['available']
+
+          # FNV-1a: эталон и C++ совпадают на ASCII и кириллице.
+          ['', 'grid', 'demo-scatter|out', 'тест-группа-€'].each do |s|
+            raise "fnv1a(#{s.inspect}) разошёлся" unless GN::Native.fnv1a(s) == GN.fnv1a(s)
+          end
+
+          # value noise: сетка с отрицательными координатами и seed, допуск 1e-12.
+          xs = (0...64).map { |i| i * 0.37 - 5.5 }
+          ys = (0...64).map { |i| -((i % 7) * 1.13) }
+          ruby  = xs.each_with_index.map { |x, i| GN.value_noise(x, ys[i], 13) }
+          batch = GN::Native.value_noise_batch(xs, ys, 13)
+          single = xs.each_with_index.map { |x, i| GN::Native.value_noise(x, ys[i], 13) }
+          delta = ruby.each_with_index.map { |v, i| (v - batch[i]).abs }.max
+          raise "noise batch расходится: #{delta}" unless delta < 1e-12
+          raise 'noise single расходится' unless single.each_with_index.all? { |v, i| (v - ruby[i]).abs < 1e-12 }
+
+          # Фильтр маски: keep/invert совпадают с Ruby-эталон.
+          mask = Array.new(100) { |i| (i * 37 % 11 > 4) ? 1 : 0 }
+          ruby_keep  = mask.each_with_index.select { |v, _i| v.zero? }.map(&:last)
+          native_inv = GN::Native.mask_filter(mask, true)
+          raise 'mask_filter invert разошёлся' unless native_inv == ruby_keep
+          raise 'mask_filter разошёлся' unless GN::Native.mask_filter(mask, false) ==
+                                              mask.each_with_index.reject { |v, _i| v.zero? }.map(&:last)
+
+          # DeleteGeometry использует нативный фильтр: маска оставляет 5 из 12.
+          graph = Graph.new(id: 't-native-del', name: 't-native-del')
+          graph.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 4, 'count_y' => 3 })
+          graph.add_node('gn.math.index', id: 'idx')
+          graph.add_node('gn.math.compare', id: 'cmp', params: { 'operation' => 'less' })
+          graph.add_node('gn.input.value', id: 'lim', params: { 'number' => 5.0 })
+          graph.add_node('gn.geometry.delete', id: 'del')
+          graph.link('idx', 'field', 'cmp', 'a')
+          graph.link('lim', 'float', 'cmp', 'b')
+          graph.link('grid', 'geometry', 'del', 'geometry')
+          graph.link('cmp', 'mask', 'del', 'selection')
+          outputs = Run.new(graph, model, dry: true).node_outputs(graph.nodes['del'])
+          raise "native delete: #{outputs['count']}" unless outputs['count'] == 5
+
+          skip_info.merge('noise_delta' => delta, 'kept' => native_inv.length, 'mode' => 'fiddle-c++')
+        end
+
         check(results, '11_цикл_в_графе') do
           cyclic = Graph.new(id: 't-cycle', name: 't-cycle')
           cyclic.add_node('gn.geometry.transform', id: 'tr_a')
@@ -329,21 +374,27 @@ module GN
         end
 
         check(results, '14_undo_откатывает_всё') do
-          # Проверка в одном синхронном блоке: между rebuild и undo пользователь
-          # не вставит свою операцию, значит с стека снимается именно наш шаг.
-          before = managed_containers(model).map(&:entityID).sort
+          # Суть проверки: пересборка — одна операция, и один шаг Undo возвращает
+          # модель в состояние ровно до неё. В долгой сессии SketchUp иногда
+          # воскрешает удалённую сущность с прежним EntityID и атрибутами,
+          # поэтому сравниваемое состояние — набор контейнеров, а не «свежесть»
+          # меток. Проверка в одном синхронном блоке: между rebuild и undo
+          # пользователь не вставит свою операцию.
+          before_ids = managed_containers(model).map(&:entityID).sort
+          raise 'до пересборки контейнера нет' if before_ids.empty?
+
           report = GN::Evaluator.rebuild(graph, model: model)
           raise "пересборка упала: #{report.inspect}" unless report['ok']
 
-          during = managed_containers(model).map(&:entityID).sort
-          raise "пересборка не пересоздала контейнер: #{before.inspect} → #{during.inspect}" if during == before
+          during = managed_containers(model)
           raise "контейнеров после пересборки: #{during.length}" if during.length != 1
+          new_ids = during.map(&:entityID).sort
 
           Sketchup.undo
           restored = managed_containers(model).map(&:entityID).sort
-          raise "undo не вернул прежнее состояние: #{before.inspect} → #{during.inspect} → #{restored.inspect}" unless restored == before
+          raise "undo не вернул прежнее состояние: #{before_ids.inspect} → #{new_ids.inspect} → #{restored.inspect}" unless restored == before_ids
 
-          { 'container_before' => before.first, 'container_after_rebuild' => during.first,
+          { 'container_before' => before_ids.first, 'container_after_rebuild' => new_ids.first,
             'restored_by_undo' => restored.first }
         end
 

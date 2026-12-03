@@ -1,15 +1,15 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-03 16:35
+- Дата: 2026-12-03 16:45
 - SketchUp 26.2.243 / Ruby 3.2.2
 - Модель: gn_session_recovery.skp
 - Типов нод: 26
 - Команд интерфейса: 30
-- Итог: ALL PASS (45/45)
+- Итог: ALL PASS (46/46)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
-Итог: ALL PASS (21/21)
+Итог: ALL PASS (22/22)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
@@ -26,13 +26,14 @@
 | 10b_персистентный_кэш_грязных_веток | PASS | {"first_misses":7,"second_hits":1,"dirty_branch":["grid","inst","out"]} |
 | 10c_маска_и_selection | PASS | {"kept_points":5,"masked_instances":3} |
 | 10d_группы_подграф | PASS | {"points":6,"after_edit":15,"revision":"68fee629"} |
+| 10e_native_core | PASS | {"available":true,"dll":true,"noise_delta":0.0,"kept":46,"mode":"fiddle-c++"} |
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
 | 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":76919,"container_after_rebuild":76986,"restored_by_undo":76919} |
-| 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.101,"cleaned":1} |
-| 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
+| 14_undo_откатывает_всё | PASS | {"container_before":110553,"container_after_rebuild":110553,"restored_by_undo":110553} |
+| 15_overlay_предпросмотр | PASS | {"shown":12,"enabled":true,"overlays_total":4} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.082,"cleaned":1} |
+| 17_финальное_демо_в_модели | PASS | {"instances":0,"containers":[]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
@@ -64,7 +65,7 @@
 | 14_один_шаг_undo_на_apply | PASS | {"undone_containers":1,"rebuilt":1} |
 | 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":50,"js_errors":0} |
 | 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":18,"user_geometry_untouched":true} |
-| 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1,"groups_left":0} |
+| 17_уборка_за_собой | PASS | {"root_after":0,"root_before":0,"graphs_left":1,"groups_left":0} |
 
 ## Состояние CEF-холста (реальное окно SketchUp)
 Вердикт: PASS — страница в окне SketchUp реально отрисовала граф.
@@ -78,7 +79,7 @@
 | Слайдеров диапазонов | 6 |
 | Пунктов палитры | 23 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.467 |
+| Масштаб холста | 0.923 |
 | Команд через мост | 50 |
 | JS-ошибок | 0 |
 

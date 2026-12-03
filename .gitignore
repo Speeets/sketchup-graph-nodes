@@ -5,3 +5,8 @@ Thumbs.db
 desktop.ini
 *.log
 tmp/
+
+# Артефакты сборки native/gn_core.dll (src + build.ps1 в репозитории)
+native/*.dll
+native/*.lib
+native/*.obj

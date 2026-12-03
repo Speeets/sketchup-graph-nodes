@@ -167,3 +167,21 @@
 возвращает карточки `{file, id, name, inputs, outputs, nodes, links,
 valid}` без импорта; кривой JSON помечается `valid: false`, а не роняет
 каталог. UI показывает карточки в палитре, клик импортирует пакет.
+
+## Native-ядро (C++ + Fiddle)
+
+`native/gn_core.cpp` — компактное `extern "C"` ядро без зависимостей от
+SketchUp API: `gn_fnv1a`, `gn_value_noise` (одиночный и пакетный
+`gn_value_noise_batch`), `gn_mask_filter`. Сборка — `native/build.ps1`
+(MSVC x64 через Visual Studio Build Tools, без сторонних гемов); артефакты
+`*.dll/*.lib/*.obj` в `.gitignore`.
+
+`GN::Native` (stdlib `fiddle`) маршаллит строки и массивы `double`/`int8`
+указателями и детерминированно повторяет Ruby-эталон из `src/core.rb`:
+те же константы FNV-1a и LCG, `std::floor` для отрицательных координат.
+`cache_revision` групп, `NoiseField` и `Delete Geometry` вызывают native,
+если `gn_core.dll` рядом; без неё `GN::Native.available? == false` и
+работает чистый Ruby. Smoke-тест `10e_native_core` сверяет хэш (ASCII и
+кириллица), шум (сетка с отрицательными значениями, допуск 1e-12) и
+фильтр маски (keep/invert) — при отсутствии DLL проверка фиксирует
+`mode: pure-ruby fallback`.

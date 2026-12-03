@@ -20,6 +20,7 @@ end
 # правка src/* сразу видна без перезапуска SketchUp.
 %w[
   core
+  native
   field
   geometry
   node

@@ -184,7 +184,7 @@ module GN
           next 0.0 if context.nil?
 
           u, v = noise_uv(context, by_position, freq, offset)
-          GN.value_noise(u, v, seed) * amount
+          GN::Native.value_noise(u, v, seed) * amount
         end)
 
         { 'field' => field }

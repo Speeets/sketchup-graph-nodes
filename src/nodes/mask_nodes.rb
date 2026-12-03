@@ -66,12 +66,10 @@ module GN
       private
 
       def selected_indices(source, mask, invert)
-        keep = []
-        source.element_count.times do |index|
-          value = GN.truthy?(mask.sample(yield(index)))
-          keep << index if invert ? !value : value
+        values = Array.new(source.element_count) do |index|
+          GN.truthy?(mask.sample(yield(index))) ? 1 : 0
         end
-        keep
+        GN::Native.mask_filter(values, invert)
       end
 
       # Атрибуты выровнены по домену: после удаления индексы «съезжают»,
