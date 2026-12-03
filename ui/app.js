@@ -281,13 +281,48 @@
     }
 
     if (port.type === 'float' || port.type === 'int' || port.type === 'length_mm' || port.type === 'field_float') {
-      var num = document.createElement('input');
-      num.type = 'number';
-      num.step = 'any';
-      num.value = Number(current === undefined || current === null ? 0 : current);
-      if (port.type === 'field_float') { num.title = 'константа поля; подключите ноду поля для вариаций'; }
-      num.addEventListener('change', function () { commit(g, node, port.name, Number(num.value)); });
-      wrap.appendChild(num);
+      var numValue = Number(current === undefined || current === null ? 0 : current);
+      if (port.min !== undefined && port.min !== null && port.max !== undefined && port.max !== null) {
+        var slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = String(port.min);
+        slider.max = String(port.max);
+        slider.step = String(port.step || (port.type === 'int' ? 1 : 0.5));
+        slider.value = String(numValue);
+        slider.title = (port.label || port.name) + ': ' + port.min + '…' + port.max;
+
+        var num = document.createElement('input');
+        num.type = 'number';
+        num.className = 'num';
+        num.step = 'any';
+        num.value = numValue;
+
+        slider.addEventListener('input', function () {
+          num.value = slider.value;
+          livePreview(g, node, port.name, Number(slider.value));
+        });
+        slider.addEventListener('change', function () {
+          num.value = slider.value;
+          commitNow(g, node, port.name, Number(slider.value));
+        });
+        num.addEventListener('change', function () {
+          var typed = Number(num.value);
+          slider.value = typed;
+          commitNow(g, node, port.name, typed);
+        });
+
+        wrap.appendChild(slider);
+        wrap.appendChild(num);
+        return wrap;
+      }
+
+      var numField = document.createElement('input');
+      numField.type = 'number';
+      numField.step = 'any';
+      numField.value = numValue;
+      if (port.type === 'field_float') { numField.title = 'константа поля; подключите ноду поля для вариаций'; }
+      numField.addEventListener('change', function () { commit(g, node, port.name, Number(numField.value)); });
+      wrap.appendChild(numField);
       return wrap;
     }
 
@@ -316,6 +351,55 @@
     commitTimer[key + '_t'] = setTimeout(function () {
       call('set_param', { graph: g.id, node: node.id, param: param, value: commitTimer[key] });
     }, 180);
+  }
+
+  /* ---------------- живой предпросмотр ----------------
+     Пока тянем слайдер: set_param(quiet) без перерисовки холста и dry-run
+     preview через Overlay. На отпускании — обычный apply (запись в модель),
+     после которого предпросмотр прячется. Ответы preview не трогают DOM,
+     иначе ползунок уничтожался бы прямо под курсором. */
+
+  var live = { busy: false, pending: null, dragging: false };
+
+  function livePreview(g, node, param, value) {
+    node.params = node.params || {};
+    node.params[param] = value;
+    live.dragging = true;
+    live.pending = { graph: g.id, node: node.id, param: param, value: value };
+    pumpLive();
+  }
+
+  function pumpLive() {
+    if (live.busy || !live.pending) { return; }
+    var job = live.pending;
+    live.pending = null;
+    live.busy = true;
+    Bridge.send('set_param', {
+      graph: job.graph, node: job.node, param: job.param, value: job.value, quiet: true
+    }).then(function (res) {
+      if (res && res.ok === false) { throw new Error(res.message || res.unknown || 'set_param'); }
+      if (!live.dragging) { return null; }
+      return Bridge.send('preview', { graph: job.graph });
+    }).then(function (res) {
+      if (res && res.ok === false) { throw new Error(res.message || 'preview'); }
+    }).catch(function (err) {
+      live.dragging = false;
+      toast('Живой предпросмотр: ' + err.message, 'err');
+    }).then(function () {
+      live.busy = false;
+      pumpLive();
+    });
+  }
+
+  function commitNow(g, node, param, value) {
+    live.pending = null;
+    live.dragging = false;
+    node.params = node.params || {};
+    node.params[param] = value;
+    call('set_param', { graph: g.id, node: node.id, param: param, value: value })
+      .then(function () { return call('apply', { graph: g.id }); })
+      .then(function () { return Bridge.send('hide_preview', {}); })
+      .catch(function () { /* ошибки уже показаны в call() */ });
   }
 
   function renderLink(link) {
@@ -597,6 +681,7 @@
       ports: document.querySelectorAll('.port').length,
       links: document.querySelectorAll('.link-path').length,
       editors: document.querySelectorAll('.editor input').length,
+      sliders: document.querySelectorAll('.editor input[type="range"]').length,
       palette: document.querySelectorAll('.palette-item').length,
       active: g ? g.id : null,
       scale: state.view.k

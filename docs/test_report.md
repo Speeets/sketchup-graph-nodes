@@ -1,15 +1,15 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-01 20:39
+- Дата: 2026-12-03 13:47
 - SketchUp 26.2.243 / Ruby 3.2.2
-- Модель: Sergiucasa.skp
+- Модель: (без имени)
 - Типов нод: 20
 - Команд интерфейса: 23
-- Итог: ALL PASS (35/35)
+- Итог: ALL PASS (39/39)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
-Итог: ALL PASS (18/18)
+Итог: ALL PASS (19/19)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
@@ -18,23 +18,24 @@
 | 03_поля_детерминированы | PASS | {"random":[0.8633,0.9153,0.8027],"mapped_0_5":1.0} |
 | 04_json_roundtrip_файл | PASS | {"nodes":7,"links":6,"path":"C:\\Users\\user\\AppData\\Local\\Temp/gn_roundtrip.json"} |
 | 05_хранение_в_модели | PASS | {"dict":"gn_nodes","key":"graphs_v1","bytes":1420} |
-| 06_пересборка_и_количество | PASS | {"instances":15,"status":"«GraphNodes · Демо массив»: экземпляров 15, точек 0, граней 0, габарит 24545.1×0.0×0.0 → 25675.2×570.7×65.7 мм"} |
+| 06_пересборка_и_количество | PASS | {"instances":15,"status":"«GraphNodes · Демо массив»: экземпляров 15, точек 0, граней 0, габарит 0.0×0.0×0.0 → 1130.1×570.7×65.7 мм"} |
 | 07_изоляция_липкой_геометрии | PASS | {"added_root_entities":0,"isolated_inside":15,"first_creation_growth":1,"user_geometry_untouched":true} |
 | 08_идемпотентность_пересборки | PASS | {"containers":1,"instances":15} |
 | 09_детерминизм_трансформаций | PASS | {"compared":15} |
 | 10_кэш_однократного_выполнения | PASS | {"nodes_evaluated":7} |
+| 10b_персистентный_кэш_грязных_веток | PASS | {"first_misses":7,"second_hits":1,"dirty_branch":["grid","inst","out"]} |
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
-| 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: Group, Group#2, Group#1, Group#4, Group#5, GN_"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":109554,"container_after_rebuild":109621,"restored_by_undo":109554} |
-| 15_overlay_предпросмотр | PASS | {"shown":15,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.086,"cleaned":1} |
-| 17_финальное_демо_в_модели | PASS | {"instances":15,"containers":["GraphNodes · Демо массив"]} |
+| 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
+| 14_undo_откатывает_всё | PASS | {"container_before":15174,"container_after_rebuild":15241,"restored_by_undo":15174} |
+| 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.081,"cleaned":1} |
+| 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
 
-Итог: ALL PASS (17/17)
+Итог: ALL PASS (20/20)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
@@ -43,7 +44,7 @@
 | 03_чтение_модели_и_статус | PASS | {"graphs":1,"state_keys":["graphs","managed","model","preview","root_entities","selection","su"]} |
 | 04_новый_граф | PASS | {"nodes":2,"links":1,"graphs":2} |
 | 05_параметры_связи_и_типы | PASS | {"grid":[3,2],"port_error":"несовместимые типы портов: out.status (status) → grid.dx (le"} |
-| 06_применение_из_ui | PASS | {"points":6,"bbox_mm":[500.0,250.0],"text":"Граф «Тест UI (переименован)»: нод выполнено 2"} |
+| 06_применение_из_ui | PASS | {"points":6,"bbox_mm":[500.0,250.0],"text":"Граф «Тест UI (переименован)»: нод выполнено 2 · кэш: 0 попаданий / 2 "} |
 | 07_идемпотентность_apply | PASS | {"containers":1,"points":6} |
 | 08_ошибка_ноды_откат | PASS | {"error":"Ошибка: UnknownComponentError","containers_left":0} |
 | 09_связь_заменяет_связь | PASS | {"links_per_input":1,"faces_after_box":6,"problems_after_unlink":1} |
@@ -51,10 +52,13 @@
 | 11_экспорт_импорт_файла | PASS | {"bytes":772,"nodes":2,"identical":true} |
 | 12_хранение_в_модели | PASS | {"bytes":1837,"graphs":2} |
 | 13_предпросмотр_без_записи | PASS | {"shown":6,"root_delta":0} |
+| 13b_кэш_предпросмотра | PASS | {"hits":1,"evaluated":1} |
+| 13c_диапазоны_слайдеров | PASS | {"slider_ports":14} |
+| 13d_тихий_set_param | PASS | {"quiet_payload":["ok"]} |
 | 14_один_шаг_undo_на_apply | PASS | {"undone_containers":1,"rebuilt":1} |
-| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":37,"js_errors":0} |
+| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":4,"js_errors":0} |
 | 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":6,"user_geometry_untouched":true} |
-| 17_уборка_за_собой | PASS | {"root_after":6,"root_before":6,"graphs_left":1} |
+| 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1} |
 
 ## Состояние CEF-холста (реальное окно SketchUp)
 Вердикт: PASS — страница в окне SketchUp реально отрисовала граф.
@@ -64,11 +68,12 @@
 | Нодов на холсте | 7 |
 | Портов | 41 |
 | Связей нарисовано | 6 |
-| Полей ввода параметров | 22 |
+| Полей ввода параметров | 28 |
+| Слайдеров диапазонов | 6 |
 | Пунктов палитры | 20 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.784 |
-| Команд через мост | 39 |
+| Масштаб холста | 0.717 |
+| Команд через мост | 18 |
 | JS-ошибок | 0 |
 
 ## Как воспроизвести

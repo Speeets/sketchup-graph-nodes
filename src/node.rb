@@ -11,10 +11,17 @@ module GN
     class << self
       attr_reader :registry
 
-      def register(type_id, label: nil, category: 'Общее')
+      # model_dependent — результат зависит от состояния модели, а не только от
+      # параметров и входов (Selection, Component). Таким нодам в ключ кэша
+      # добавляется «отпечаток» модели.
+      # side_effects — compute пишет в модель (Group Output): такие ноды никогда
+      # не переиспользуются из кэша, иначе запись была бы пропущена.
+      def register(type_id, label: nil, category: 'Общее', model_dependent: false, side_effects: false)
         @type_id  = type_id.to_s
         @label    = label || @type_id
         @category = category
+        @model_dependent = model_dependent
+        @side_effects    = side_effects
         @inputs   = superclass.respond_to?(:port_defs) ? superclass.port_defs(:input).dup : []
         @outputs  = superclass.respond_to?(:port_defs) ? superclass.port_defs(:output).dup : []
         Node.registry[@type_id] = self
@@ -23,10 +30,23 @@ module GN
 
       attr_reader :type_id, :label, :category
 
+      def model_dependent?
+        !!@model_dependent
+      end
+
+      def side_effects?
+        !!@side_effects
+      end
+
       # type: :float :int :bool :string :vector :vector_mm :length_mm :angle_deg
       #       :geometry :component :field_float :field_vector :matrix :selection
-      def input(name, type:, default: nil, label: nil, field: false, required: false)
-        @inputs << {
+      #
+      # min/max/step — необязательный диапазон для числовых портов: редактор
+      # рисует по нему слайдер, а живой предпросмотр пересобирает граф на
+      # движении (см. ui/app.js). Без min/max остаётся обычное поле ввода.
+      def input(name, type:, default: nil, label: nil, field: false, required: false,
+                min: nil, max: nil, step: nil)
+        descriptor = {
           'name'     => name.to_s,
           'type'     => type.to_sym,
           'default'  => default,
@@ -34,6 +54,10 @@ module GN
           'field'    => field,
           'required' => required
         }
+        descriptor['min']  = min  unless min.nil?
+        descriptor['max']  = max  unless max.nil?
+        descriptor['step'] = step unless step.nil?
+        @inputs << descriptor
       end
 
       def output(name, type:, label: nil)
@@ -78,6 +102,14 @@ module GN
 
     def output_defs
       self.class.outputs
+    end
+
+    def model_dependent?
+      self.class.model_dependent?
+    end
+
+    def side_effects?
+      self.class.side_effects?
     end
 
     def input_def(name)

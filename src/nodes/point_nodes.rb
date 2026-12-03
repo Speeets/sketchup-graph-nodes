@@ -10,7 +10,7 @@ module GN
 
       input 'start', type: :vector_mm, default: [0, 0, 0], label: 'Старт, мм'
       input 'end', type: :vector_mm, default: [1000, 0, 0], label: 'Финиш, мм'
-      input 'count', type: :int, default: 10, label: 'Число точек'
+      input 'count', type: :int, default: 10, label: 'Число точек', min: 1, max: 1000, step: 1
       input 'offset', type: :vector_mm, default: [0, 0, 0], label: 'Смещение, мм'
       output 'geometry', type: :geometry, label: 'Точки/линия'
       output 'count', type: :int, label: 'Число точек'
@@ -52,12 +52,12 @@ module GN
     class GridPoints < GN::Node
       register 'gn.points.grid', label: 'Grid Points', category: 'Точки'
 
-      input 'count_x', type: :int, default: 5, label: 'Столбцов X'
-      input 'count_y', type: :int, default: 3, label: 'Строк Y'
-      input 'dx', type: :length_mm, default: 250.0, label: 'Шаг X, мм'
-      input 'dy', type: :length_mm, default: 250.0, label: 'Шаг Y, мм'
+      input 'count_x', type: :int, default: 5, label: 'Столбцов X', min: 1, max: 50, step: 1
+      input 'count_y', type: :int, default: 3, label: 'Строк Y', min: 1, max: 50, step: 1
+      input 'dx', type: :length_mm, default: 250.0, label: 'Шаг X, мм', min: 10, max: 5000, step: 10
+      input 'dy', type: :length_mm, default: 250.0, label: 'Шаг Y, мм', min: 10, max: 5000, step: 10
       input 'origin', type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
-      input 'angle', type: :float, default: 0.0, label: 'Поворот плана, °'
+      input 'angle', type: :float, default: 0.0, label: 'Поворот плана, °', min: -180, max: 180, step: 1
       input 'height_field', type: :field_float, default: 0.0, label: 'Высота (поле)'
       output 'geometry', type: :geometry, label: 'Точки'
       output 'count', type: :int, label: 'Число точек'
@@ -119,9 +119,9 @@ module GN
     class ScatterPoints < GN::Node
       register 'gn.points.scatter', label: 'Scatter (случайные точки)', category: 'Точки'
 
-      input 'count', type: :int, default: 100, label: 'Число точек'
-      input 'size_x', type: :length_mm, default: 3000.0, label: 'Область X, мм'
-      input 'size_y', type: :length_mm, default: 3000.0, label: 'Область Y, мм'
+      input 'count', type: :int, default: 100, label: 'Число точек', min: 0, max: 5000, step: 10
+      input 'size_x', type: :length_mm, default: 3000.0, label: 'Область X, мм', min: 10, max: 20000, step: 50
+      input 'size_y', type: :length_mm, default: 3000.0, label: 'Область Y, мм', min: 10, max: 20000, step: 50
       input 'origin', type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
       output 'geometry', type: :geometry, label: 'Точки'
 

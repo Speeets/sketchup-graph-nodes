@@ -67,7 +67,10 @@
         "default": 100.0,
         "label": "Длина X, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 5000,
+        "step": 1
       },
       {
         "name": "size_y",
@@ -75,7 +78,10 @@
         "default": 100.0,
         "label": "Ширина Y, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 5000,
+        "step": 1
       },
       {
         "name": "size_z",
@@ -83,7 +89,10 @@
         "default": 100.0,
         "label": "Высота Z, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 5000,
+        "step": 1
       },
       {
         "name": "origin",
@@ -180,7 +189,10 @@
         "default": 10,
         "label": "Число точек",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 1000,
+        "step": 1
       },
       {
         "name": "offset",
@@ -219,7 +231,10 @@
         "default": 5,
         "label": "Столбцов X",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 50,
+        "step": 1
       },
       {
         "name": "count_y",
@@ -227,7 +242,10 @@
         "default": 3,
         "label": "Строк Y",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 1,
+        "max": 50,
+        "step": 1
       },
       {
         "name": "dx",
@@ -235,7 +253,10 @@
         "default": 250.0,
         "label": "Шаг X, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 10,
+        "max": 5000,
+        "step": 10
       },
       {
         "name": "dy",
@@ -243,7 +264,10 @@
         "default": 250.0,
         "label": "Шаг Y, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 10,
+        "max": 5000,
+        "step": 10
       },
       {
         "name": "origin",
@@ -263,7 +287,10 @@
         "default": 0.0,
         "label": "Поворот плана, °",
         "field": false,
-        "required": false
+        "required": false,
+        "min": -180,
+        "max": 180,
+        "step": 1
       },
       {
         "name": "height_field",
@@ -298,7 +325,10 @@
         "default": 100,
         "label": "Число точек",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 0,
+        "max": 5000,
+        "step": 10
       },
       {
         "name": "size_x",
@@ -306,7 +336,10 @@
         "default": 3000.0,
         "label": "Область X, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 10,
+        "max": 20000,
+        "step": 50
       },
       {
         "name": "size_y",
@@ -314,7 +347,10 @@
         "default": 3000.0,
         "label": "Область Y, мм",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 10,
+        "max": 20000,
+        "step": 50
       },
       {
         "name": "origin",
@@ -775,7 +811,10 @@
         "default": 0,
         "label": "Лимит (0 = без лимита)",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 0,
+        "max": 5000,
+        "step": 1
       }
     ],
     "outputs": [
@@ -810,7 +849,10 @@
         "default": 2,
         "label": "Глубина вложенности",
         "field": false,
-        "required": false
+        "required": false,
+        "min": 0,
+        "max": 6,
+        "step": 1
       }
     ],
     "outputs": [

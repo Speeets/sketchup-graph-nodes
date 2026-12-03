@@ -267,9 +267,50 @@ module GN
     end
   end
 
+  # Персистентный кэш результатов нод (ключ — подпись из GN::Run).
+  # Живёт в UI-сессии и переживает пересборки, пока граф и модель не изменились.
+  class EvalCache
+    LIMIT = 512
+
+    def initialize(limit = LIMIT)
+      @store = {}
+      @limit = limit
+    end
+
+    def key?(key)
+      @store.key?(key)
+    end
+
+    def [](key)
+      @store[key]
+    end
+
+    def []=(key, value)
+      @store.delete(key)
+      @store[key] = value
+      @store.delete(@store.keys.first) while @store.size > @limit
+      value
+    end
+
+    def size
+      @store.size
+    end
+
+    def clear
+      @store.clear
+      self
+    end
+  end
+
   # Выполнение графа: мемоизация выходов нод + детерминированный рандом.
+  #
+  # Кэш — персистентный и ключуется подписью ноды: тип + параметры + подписи
+  # всех входов (рекурсивно). Поэтому правка параметра автоматически «пачкает»
+  # только саму ноду и её потомков, а соседние ветки берутся из кэша. Ноды,
+  # читающие модель, добавляют в подпись её отпечаток; ноды с записью в модель
+  # (Group Output) не кэшируются вовсе.
   class Run
-    attr_reader :graph, :model, :cache, :evaluated
+    attr_reader :graph, :model, :cache, :evaluated, :results
 
     # dry_run = true: вычисляем «на черновике», ноды выхода не пишут в модель.
     # Так работает предпросмотр и любые оценки ради отладки.
@@ -279,6 +320,10 @@ module GN
       @cache     = cache
       @rands     = {}
       @evaluated = []
+      @results   = {}
+      @hits      = 0
+      @misses    = 0
+      @signatures = {}
       @dry       = !!dry
     end
 
@@ -286,9 +331,30 @@ module GN
       @dry
     end
 
+    def stats
+      {
+        'hits'     => @hits,
+        'misses'   => @misses,
+        'evaluated'=> @evaluated.length,
+        'cached'   => @cache.respond_to?(:size) ? @cache.size : nil
+      }
+    end
+
+    # Все результаты текущего прогона (а не всего персистентного кэша).
+    def outputs_values
+      @results.values
+    end
+
     def node_outputs(node)
-      cached = @cache[node.id]
-      return cached unless cached.nil?
+      existing = @results[node.id]
+      return existing unless existing.nil?
+
+      signature = cacheable?(node) ? signature_for(node) : nil
+      if signature && @cache.key?(signature)
+        @hits += 1
+        @results[node.id] = @cache[signature]
+        return @results[node.id]
+      end
 
       begin
         raw = node.compute(Ctx.new(self, node))
@@ -299,8 +365,10 @@ module GN
       end
 
       @evaluated << node.id
+      @misses += 1
       outputs = normalize_outputs(node, raw)
-      @cache[node.id] = outputs
+      @results[node.id] = outputs
+      @cache[signature] = outputs if signature
       outputs
     end
 
@@ -332,6 +400,61 @@ module GN
     end
 
     private
+
+    def cacheable?(node)
+      !node.side_effects?
+    end
+
+    # Подпись ноды: тип, params и рекурсивно подписи входов. Значения params
+    # сортируются по имени, чтобы порядок ключей не влиял на ключ кэша.
+    def signature_for(node)
+      cached = @signatures[node.id]
+      return cached if cached
+
+      @signature_stack ||= {}
+      return "cycle:#{node.id}" if @signature_stack[node.id]
+
+      @signature_stack[node.id] = true
+      begin
+        parts = [node.id, node.class.type_id]
+        parts << node.params.map { |key, value| "#{key}=#{value.inspect}" }.sort.join(',')
+        parts << "model=#{model_token}" if node.model_dependent?
+        node.input_defs.each do |port|
+          link = @graph.input_link(node.id, port['name'])
+          next if link.nil?
+
+          source = @graph.nodes[link['from']['node']]
+          upstream = source ? signature_for(source) : 'missing'
+          parts << "#{port['name']}<-" + upstream + ".#{link['from']['port']}"
+        end
+        @signatures[node.id] = parts.join('|')
+      ensure
+        @signature_stack.delete(node.id)
+      end
+    end
+
+    # Отпечаток модели для нод, читающих её состояние. Дешёвый и без побочных
+    # эффектов; при любой ошибке отключает переиспользование (возвращает
+    # уникальное значение).
+    def model_token
+      return @model_token if defined?(@model_token) && @model_token
+
+      names = []
+      @model.definitions.each { |definition| names << definition.name.to_s }
+      selection = []
+      @model.selection.each do |entity|
+        bounds = begin
+          box = entity.bounds
+          box.empty? ? nil : [box.min.to_a, box.max.to_a].map { |pts| pts.map { |v| v.to_f.round(3) } }
+        rescue StandardError
+          nil
+        end
+        selection << [entity.entityID, bounds]
+      end
+      @model_token = [@model.entities.length, names.sort.join(",#{names.length},"), selection.inspect].join('|')
+    rescue StandardError
+      @model_token = "uncached:#{object_id}:#{Time.now.to_f}"
+    end
 
     def normalize_outputs(node, raw)
       names = node.output_defs.map { |d| d['name'] }

@@ -118,6 +118,7 @@
         if (!target) { return { ok: false, unknown: 'нода не найдена: ' + args.node }; }
         target.params = target.params || {};
         target.params[args.param] = args.value;
+        if (args.quiet) { return { ok: true }; }
         return { ok: true, graph: g, problems: problemsFor(g), note: 'params: ' + args.param };
       }
       if (cmd === 'move_node') {
@@ -175,7 +176,10 @@
         db.drop(g.id);
         return listPayload({ note: 'граф удалён' });
       }
-      if (cmd === 'apply' || cmd === 'preview' || cmd === 'hide_preview' || cmd === 'save' ||
+      if (cmd === 'preview') {
+        return { ok: true, shown: 0, text: 'предпросмотр — mock' };
+      }
+      if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'save' ||
           cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {
         return listPayload({ text: cmd + ' — mock (Ruby недоступен)' });
       }

@@ -86,7 +86,7 @@ module GN
       input 'translation', type: :field_vector, default: [0, 0, 0], label: 'Перенос (поле), дюймы'
       input 'rotation', type: :field_vector, default: [0, 0, 0], label: 'Поворот (поле), °'
       input 'scale', type: :field_float, default: 1.0, label: 'Масштаб (поле)'
-      input 'max_count', type: :int, default: 0, label: 'Лимит (0 = без лимита)'
+      input 'max_count', type: :int, default: 0, label: 'Лимит (0 = без лимита)', min: 0, max: 5000, step: 1
       output 'geometry', type: :geometry, label: 'Геометрия'
       output 'count', type: :int, label: 'Экземпляров'
 
@@ -140,7 +140,7 @@ module GN
       register 'gn.geometry.realize', label: 'Realize Instances', category: 'Геометрия'
 
       input 'geometry', type: :geometry, required: true, label: 'Геометрия'
-      input 'max_depth', type: :int, default: 2, label: 'Глубина вложенности'
+      input 'max_depth', type: :int, default: 2, label: 'Глубина вложенности', min: 0, max: 6, step: 1
       output 'geometry', type: :geometry, label: 'Меш'
 
       def compute(ctx)

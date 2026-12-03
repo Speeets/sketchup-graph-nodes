@@ -8,7 +8,7 @@
 module GN
   module Nodes
     class GroupOutput < GN::Node
-      register 'gn.output.group', label: 'Group Output', category: 'Выход'
+      register 'gn.output.group', label: 'Group Output', category: 'Выход', side_effects: true
 
       input 'geometry', type: :geometry, required: true, label: 'Геометрия'
       input 'name', type: :string, default: 'GN Output', label: 'Имя контейнера'

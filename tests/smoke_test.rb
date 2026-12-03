@@ -174,6 +174,32 @@ module GN
           { 'nodes_evaluated' => first.length }
         end
 
+        check(results, '10b_персистентный_кэш_грязных_веток') do
+          cache = GN::EvalCache.new
+          first = Run.new(graph, model, cache, dry: true)
+          graph.output_nodes.each { |node| first.node_outputs(node) }
+          raise "первый прогон целиком из кэша: #{first.stats.inspect}" if first.stats['misses'].zero?
+
+          second = Run.new(graph, model, cache, dry: true)
+          graph.output_nodes.each { |node| second.node_outputs(node) }
+          # Group Output пишет в модель и не кэшируется — он единственный,
+          # кто обязан выполниться повторно.
+          extra = second.evaluated - ['out']
+          raise "повтор пересчитал лишнее: #{extra.inspect}" unless extra.empty?
+          raise "не было попаданий: #{second.stats.inspect}" if second.stats['hits'].zero?
+
+          graph.nodes['grid'].set_param('count_x', 6)
+          third = Run.new(graph, model, cache, dry: true)
+          graph.output_nodes.each { |node| third.node_outputs(node) }
+          changed = third.evaluated
+          raise "правка count_x не задела grid: #{changed.inspect}" unless changed.include?('grid')
+          raise "правка count_x не задела inst: #{changed.inspect}" unless changed.include?('inst')
+          raise "правка count_x пересчитала comp: #{changed.inspect}" if changed.include?('comp')
+
+          { 'first_misses' => first.stats['misses'], 'second_hits' => second.stats['hits'],
+            'dirty_branch' => changed }
+        end
+
         check(results, '11_цикл_в_графе') do
           cyclic = Graph.new(id: 't-cycle', name: 't-cycle')
           cyclic.add_node('gn.geometry.transform', id: 'tr_a')

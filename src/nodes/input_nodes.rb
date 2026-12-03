@@ -8,7 +8,7 @@ module GN
     # Группы читаются как меш (без взрыва и без изменения модели), экземпляры
     # компонентов сохраняются как экземпляры.
     class ModelSelection < GN::Node
-      register 'gn.input.selection', label: 'Selection (выделение)', category: 'Вход'
+      register 'gn.input.selection', label: 'Selection (выделение)', category: 'Вход', model_dependent: true
 
       input 'use_selection', type: :bool, default: true, label: 'Брать выделение'
       input 'component', type: :component, default: '', label: 'Компонент (имя)'
@@ -31,7 +31,7 @@ module GN
 
     # Компонент по имени => порт :component для Instance on Points.
     class ComponentInfo < GN::Node
-      register 'gn.input.component', label: 'Component (по имени)', category: 'Вход'
+      register 'gn.input.component', label: 'Component (по имени)', category: 'Вход', model_dependent: true
 
       input 'name', type: :string, default: '', label: 'Имя компонента'
       output 'component', type: :component, label: 'Компонент'
@@ -47,9 +47,9 @@ module GN
     class BoxPrimitive < GN::Node
       register 'gn.input.box', label: 'Box', category: 'Вход'
 
-      input 'size_x', type: :length_mm, default: 100.0, label: 'Длина X, мм'
-      input 'size_y', type: :length_mm, default: 100.0, label: 'Ширина Y, мм'
-      input 'size_z', type: :length_mm, default: 100.0, label: 'Высота Z, мм'
+      input 'size_x', type: :length_mm, default: 100.0, label: 'Длина X, мм', min: 1, max: 5000, step: 1
+      input 'size_y', type: :length_mm, default: 100.0, label: 'Ширина Y, мм', min: 1, max: 5000, step: 1
+      input 'size_z', type: :length_mm, default: 100.0, label: 'Высота Z, мм', min: 1, max: 5000, step: 1
       input 'origin', type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
       output 'geometry', type: :geometry, label: 'Геометрия'
 

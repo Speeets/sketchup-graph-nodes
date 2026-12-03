@@ -94,6 +94,7 @@ module GN
           | Портов | #{report['ports']} |
           | Связей нарисовано | #{report['links']} |
           | Полей ввода параметров | #{report['editors']} |
+          | Слайдеров диапазонов | #{report['sliders']} |
           | Пунктов палитры | #{report['palette']} |
           | Активный граф | #{report['active']} |
           | Масштаб холста | #{report['scale'].to_f.round(3)} |

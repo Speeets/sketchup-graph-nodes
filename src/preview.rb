@@ -136,17 +136,23 @@ module GN
       end
 
       # Предпросмотр геометрии графа — без записи в модель.
-      def show_graph(graph)
-        geometry = GN::Evaluator.collect_geometry(graph)
-        geometry.nil? ? hide : show(geometry)
+      def show_graph(graph, cache: nil)
+        show_graph_with_stats(graph, cache: cache).first
       end
 
-      def toggle_graph(graph)
+      # Возвращает [количество элементов, статистика кэша].
+      def show_graph_with_stats(graph, cache: nil)
+        geometry, stats = GN::Evaluator.collect_geometry_with_stats(graph, cache: cache)
+        count = geometry.nil? ? hide : show(geometry)
+        [count, stats]
+      end
+
+      def toggle_graph(graph, cache: nil)
         if visible?
           hide
           'Предпросмотр выключен'
         else
-          count = show_graph(graph)
+          count = show_graph(graph, cache: cache)
           count.zero? ? 'Граф не дал геометрии' : "Предпросмотр: #{count} элементов (без записи в модель)"
         end
       end

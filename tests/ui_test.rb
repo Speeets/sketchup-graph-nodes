@@ -273,6 +273,50 @@ module GN
           { 'shown' => shown['shown'], 'root_delta' => 0 }
         end
 
+        check(results, '13b_кэш_предпросмотра') do
+          # Кэш прогрелся предыдущим preview: повторный прогон не должен
+          # пересчитывать неизменившиеся ветки.
+          again = api.dispatch('preview', { 'graph' => SCRATCH })
+          raise 'повторный preview не прошёл' unless again['ok']
+          stats = again['cache'] || {}
+          raise "нет статистики кэша: #{again.keys}" if stats.empty?
+          raise "повторный preview без попаданий: #{stats.inspect}" if stats['hits'].to_i.zero?
+          raise "повторный preview пересчитал всё: #{stats.inspect}" if stats['evaluated'].to_i > 1
+
+          api.dispatch('hide_preview', {})
+          { 'hits' => stats['hits'], 'evaluated' => stats['evaluated'] }
+        end
+
+        check(results, '13c_диапазоны_слайдеров') do
+          types = api.dispatch('node_types', {})['types']
+          grid = types.find { |t| t['type'] == 'gn.points.grid' }
+          port = grid && grid['inputs'].find { |p| p['name'] == 'count_x' }
+          raise 'у grid.count_x нет min/max/step' unless port && port['min'] && port['max'] && port['step']
+
+          box = types.find { |t| t['type'] == 'gn.input.box' }
+          size = box && box['inputs'].find { |p| p['name'] == 'size_z' }
+          raise 'у box.size_z нет диапазона' unless size && size['min'] == 1 && size['max'] == 5000
+
+          sliders = types.sum { |t| (t['inputs'] || []).count { |p| p.key?('min') && p.key?('max') } }
+          raise 'под слайдеры размечено меньше 12 портов' if sliders < 12
+
+          { 'slider_ports' => sliders }
+        end
+
+        check(results, '13d_тихий_set_param') do
+          quiet = api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => 'grid',
+                                              'param' => 'count_x', 'value' => 4, 'quiet' => true })
+          raise 'quiet set_param не прошёл' unless quiet['ok']
+          raise "quiet вернул полный граф: #{quiet.keys}" if quiet['graph'] || quiet['problems']
+
+          full = api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => 'grid',
+                                             'param' => 'count_x', 'value' => 3 })
+          params = full['graph']['nodes'].find { |n| n['id'] == 'grid' }['params']
+          raise "quiet-значение не применилось: #{params['count_x']}" unless params['count_x'] == 3
+
+          { 'quiet_payload' => quiet.keys }
+        end
+
         check(results, '14_один_шаг_undo_на_apply') do
           api.dispatch('apply', { 'graph' => SCRATCH })
           before = managed_containers(model, SCRATCH).map(&:entityID)
@@ -357,6 +401,7 @@ module GN
         problems << "связей на холсте: #{last['links']}" if last['links'].to_i.zero?
         problems << "палитра пуста: #{last['palette']}" if last['palette'].to_i.zero?
         problems << "редакторов параметров нет: #{last['editors']}" if last['editors'].to_i.zero?
+        problems << "слайдеров диапазонов нет: #{last['sliders']}" if last['sliders'].to_i.zero?
         problems << "JS-ошибок: #{errors.length}: #{errors.map { |e| e['message'] }.uniq.join(' / ')}" unless errors.empty?
         problems << "graph не активен" if last['active'].to_s.empty?
 

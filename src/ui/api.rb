@@ -87,6 +87,11 @@ module GN
           return fail(unknown: "нода не найдена: #{payload['node']}") if node.nil?
 
           node.set_param(payload['param'].to_s, payload['value'])
+          if payload['quiet']
+            # Живой предпросмотр: полный граф и validate на каждое движение
+            # слайдера не нужны — ответ должен быть дешёвым.
+            return { 'ok' => true }
+          end
           ok_payload(target, note: "параметр #{payload['param']} обновлён")
         end
 
@@ -186,6 +191,7 @@ module GN
           model.start_operation('GraphNodes: удаление графа', true)
           target.nodes.each_value { |node| removed += GN::Builder.erase_previous(model, target.id, node.id) }
           store.delete(target)
+          @caches&.delete(target.id)
           persist
           model.commit_operation
           { 'ok' => true, 'removed_nodes' => removed, 'graphs' => store.map(&:to_h),
@@ -200,7 +206,7 @@ module GN
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
 
           target.validate!
-          report = GN::Evaluator.rebuild(target)
+          report = GN::Evaluator.rebuild(target, cache: cache_for(target))
           persist if report['ok']
           { 'ok' => !!report['ok'], 'report' => report, 'text' => GN::Evaluator.format_report(report),
             'graph' => target.to_h, 'state' => state_payload }
@@ -210,8 +216,9 @@ module GN
           target = find_graph(payload['graph'])
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
 
-          count = GN::Preview.show_graph(target)
-          { 'ok' => true, 'shown' => count, 'text' => "Предпросмотр: #{count} элементов без записи в модель" }
+          count, stats = GN::Preview.show_graph_with_stats(target, cache: cache_for(target))
+          { 'ok' => true, 'shown' => count, 'cache' => stats,
+            'text' => "Предпросмотр: #{count} элементов без записи в модель" }
         end
 
         def hide_preview(_payload = {})
@@ -240,6 +247,7 @@ module GN
 
         def reload(_payload = {})
           @graphs = GN::Serializer.load(Sketchup.active_model)
+          @caches = {}
           graphs_payload
         end
 
@@ -261,6 +269,7 @@ module GN
           return fail(message: 'не указан файл') if path.empty? || !File.exist?(path)
 
           graphs = GN::Serializer.import_file(path)
+          @caches = {}
           graphs.each do |graph|
             index = store.index { |existing| existing.id == graph.id }
             index ? store[index] = graph : store << graph
@@ -284,6 +293,14 @@ module GN
 
         def persist
           GN::Serializer.dump(Sketchup.active_model, store)
+        end
+
+        # Персистентный кэш вычислений на граф: переносим его между preview и
+        # apply, чтобы перетаскивание слайдера пересчитывало только «грязную»
+        # ветку, а не весь граф.
+        def cache_for(graph)
+          @caches ||= {}
+          @caches[graph.id] ||= GN::EvalCache.new
         end
 
         def ok_payload(target, note: nil)
