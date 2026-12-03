@@ -86,7 +86,7 @@
 
   var state = {
     graphs: [], active: null, types: [], groups: [], problems: [],
-    crumbs: {},
+    crumbs: {}, catalog: null,
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null
   };
@@ -628,7 +628,7 @@
 
   function renderPalette() {
     var filter = (el('palette-filter').value || '').toLowerCase();
-    var html = '';
+    var html = '<div class="palette-item cat-catalog" data-catalog="1"><span>Каталог пакетов…</span><span class="t">папка</span></div>';
     var byCat = {};
     state.types.forEach(function (t) {
       if (filter && (t.label + ' ' + t.type + ' ' + t.category).toLowerCase().indexOf(filter) < 0) { return; }
@@ -639,20 +639,41 @@
       if (filter && (label + ' gn.group ' + group.id).toLowerCase().indexOf(filter) < 0) { return; }
       (byCat['Группы'] = byCat['Группы'] || []).push({ type: 'gn.group', label: label, category: 'Группы', group: group.id });
     });
+    if (state.catalog) {
+      var pkgs = [];
+      state.catalog.forEach(function (p) {
+        var label = p.name || p.id || p.file;
+        if (filter && (label + ' ' + p.id).toLowerCase().indexOf(filter) < 0) { return; }
+        pkgs.push(p);
+      });
+      if (pkgs.length) { byCat['Каталог пакетов'] = pkgs; }
+    }
     Object.keys(byCat).sort().forEach(function (cat) {
       html += '<div class="palette-cat">' + esc(cat) + '</div>';
       byCat[cat].forEach(function (t) {
-        html += '<div class="palette-item" data-type="' + esc(t.type) +
-          (t.group ? '" data-group="' + esc(t.group) : '') + '"><span>' + esc(t.label) +
-          '</span><span class="t">' + esc(t.type) + '</span></div>';
+        html += '<div class="palette-item" data-type="' + esc(t.type || 'gn.group') +
+          (t.group ? '" data-group="' + esc(t.group) : '') +
+          (t.file ? '" data-file="' + esc(t.file) + '" title="' + esc(t.file) + '"' : '') +
+          '"><span>' + esc(t.label || t.name || t.file) +
+          '</span><span class="t">' + esc(t.id || t.type || 'файл') + '</span></div>';
       });
     });
     el('palette-list').innerHTML = html;
   }
 
+  function loadCatalog() {
+    call('group_catalog', {}).then(function (res) {
+      state.catalog = res.packages || [];
+      renderPalette();
+      toast('Каталог: ' + state.catalog.length + ' пакетов в ' + (res.dir || '?'), 'ok');
+    });
+  }
+
   el('palette-list').addEventListener('click', function (ev) {
     var item = ev.target.closest ? ev.target.closest('.palette-item') : null;
     if (!item) { return; }
+    if (item.dataset.catalog) { loadCatalog(); return; }
+    if (item.dataset.file) { call('import_group', { path: item.dataset.file }); return; }
     var g = graph();
     if (!g) { toast('Нет активного графа', 'err'); return; }
     var rect = el('canvas-wrap').getBoundingClientRect();

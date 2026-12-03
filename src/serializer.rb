@@ -134,6 +134,21 @@ module GN
         list.map { |h| NodeGroup.from_h(h) }
       end
 
+      # Каталог папки с пакетами: карточка на файл без загрузки в библиотеку.
+      # Кривой JSON не роняет каталог — файл помечается ошибкой.
+      def catalog_groups(dir)
+        return [] unless dir && Dir.exist?(dir)
+
+        Dir.glob(File.join(dir, '*.json')).sort.map do |file|
+          begin
+            summary = load_group_files(file).first&.summary || {}
+            summary.merge('file' => file, 'valid' => true)
+          rescue StandardError => e
+            { 'file' => file, 'valid' => false, 'error' => e.message }
+          end
+        end
+      end
+
       # --- поиск графа, которому принадлежит выходной контейнер ----------
 
       def managed?(entity)

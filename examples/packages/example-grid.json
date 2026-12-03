@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "example-grid",
+      "name": "Пример: сетка",
+      "inputs": [
+        {
+          "name": "count_x",
+          "type": "int",
+          "default": 4,
+          "label": "Столбцов",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "count_y",
+          "type": "int",
+          "default": 3,
+          "label": "Рядов",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "dx",
+          "type": "length_mm",
+          "default": 250.0,
+          "label": "Шаг X, мм",
+          "field": false,
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "geometry",
+          "type": "geometry",
+          "default": null,
+          "label": "Точки",
+          "field": false,
+          "required": false
+        }
+      ],
+      "graph": {
+        "schema": 1,
+        "id": "group:example-grid",
+        "name": "Пример: сетка",
+        "nodes": [
+          {
+            "id": "group_in",
+            "type": "gn.group.input",
+            "position": [
+              -320,
+              0
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "grid",
+            "type": "gn.points.grid",
+            "position": [
+              0,
+              0
+            ],
+            "params": {
+              "count_x": 4,
+              "count_y": 3,
+              "dx": 250.0
+            }
+          },
+          {
+            "id": "group_out",
+            "type": "gn.group.output",
+            "position": [
+              280,
+              0
+            ],
+            "params": {
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": {
+              "node": "group_in",
+              "port": "count_x",
+              "index": 0
+            },
+            "to": {
+              "node": "grid",
+              "port": "count_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "group_in",
+              "port": "count_y",
+              "index": 0
+            },
+            "to": {
+              "node": "grid",
+              "port": "count_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "group_in",
+              "port": "dx",
+              "index": 0
+            },
+            "to": {
+              "node": "grid",
+              "port": "dx",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "grid",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "group_out",
+              "port": "geometry",
+              "index": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

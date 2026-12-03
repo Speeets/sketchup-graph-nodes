@@ -210,6 +210,9 @@
       if (cmd === 'import_group') {
         return { ok: true, imported: [], groups: db.groups, note: 'импорт групп — mock' };
       }
+      if (cmd === 'group_catalog') {
+        return { ok: true, dir: args.dir || 'examples/packages', packages: [] };
+      }
       if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'save' ||
           cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {
         return listPayload({ text: cmd + ' — mock (Ruby недоступен)' });

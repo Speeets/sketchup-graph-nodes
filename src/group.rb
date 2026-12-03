@@ -51,12 +51,31 @@ module GN
     end
 
     def self.from_h(h)
+      id = (h['id'] || h[:id]).to_s
+      # Graph#from_h проверяет порты при построении связей, а выходы
+      # Group Input читает из GroupLibrary по id графа. Временная регистрация
+      # нужна только на парсинге: ноды мемоизируют ссылку на определение.
+      placeholder = new(id: id, name: h['name'] || h[:name],
+                        inputs: (h['inputs'] || h[:inputs] || []),
+                        outputs: (h['outputs'] || h[:outputs] || []))
+      previous = GroupLibrary.find(id)
+      GroupLibrary.add(placeholder)
+      begin
+        graph = Graph.from_h(h['graph'] || h[:graph] || {})
+      ensure
+        # Убираем временную регистрацию, только если она не была заменена
+        # самим Graph#from_h; прежнее определение возвращаем как было.
+        current = GroupLibrary.find(id)
+        if current.nil? || current.equal?(placeholder)
+          previous ? GroupLibrary.add(previous) : GroupLibrary.remove(id)
+        end
+      end
       new(
-        id:      (h['id'] || h[:id]).to_s,
+        id:      id,
         name:    (h['name'] || h[:name]),
         inputs:  (h['inputs'] || h[:inputs] || []),
         outputs: (h['outputs'] || h[:outputs] || []),
-        graph:   Graph.from_h(h['graph'] || h[:graph] || {})
+        graph:   graph
       )
     end
 

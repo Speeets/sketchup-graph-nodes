@@ -22,7 +22,7 @@ module GN
                     apply preview hide_preview save reload
                     export import clear_output
                     groups create_group remove_group update_group
-                    export_group import_group].freeze
+                    export_group import_group group_catalog].freeze
 
       class << self
         def dispatch(command, payload)
@@ -292,6 +292,17 @@ module GN
           { 'ok' => true, 'imported' => imported.map(&:summary),
             'groups' => GN::GroupLibrary.all.map(&:summary),
             'note' => "импортировано групп: #{imported.length}" }
+        end
+
+        # Каталог папки с пакетами групп: карточки файлов для UI
+        # (имя, интерфейс, размер подграфа) без импорта в модель.
+        def group_catalog(payload)
+          dir = payload['dir'].to_s
+          dir = File.join(GN::ROOT, 'examples', 'packages') if dir.empty?
+          return fail(message: "папка не найдена: #{dir}") unless Dir.exist?(dir)
+
+          { 'ok' => true, 'dir' => dir,
+            'packages' => GN::Serializer.catalog_groups(dir) }
         end
 
         # --- выполнение ---------------------------------------------------

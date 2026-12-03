@@ -36,7 +36,8 @@ module GN
           declared = %w[node_types graphs graph state validate set_param add_node remove_node
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
                         apply preview hide_preview save reload export import clear_output
-                        groups create_group remove_group update_group export_group import_group]
+                        groups create_group remove_group update_group export_group import_group
+                        group_catalog]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -456,6 +457,44 @@ module GN
           raise 'clear_output после пакета не прошёл' unless cleared['ok']
           File.unlink(path) if File.exist?(path)
           { 'path_written' => true, 'new_id' => imported_id, 'faces' => faces }
+        end
+
+        check(results, '13h_каталог_групп') do
+          # Самоочистка следов прерванных прогонов: id из примера не должен
+          # висеть в библиотеке или модели.
+          GN::GroupLibrary.all.map(&:id).grep(/\Aexample-grid(-\d+)?\z/).each do |id|
+            api.dispatch('remove_group', { 'group' => id })
+          end
+
+          missing = api.dispatch('group_catalog', { 'dir' => File.join(SCRATCH, 'нет-такой-папки') })
+          raise 'несуществующая папка не отклонена' if missing['ok']
+
+          catalog = api.dispatch('group_catalog', {})
+          raise "group_catalog не прошёл: #{catalog['message'] || catalog['error']}" unless catalog['ok']
+          entry = catalog['packages'].find { |p| File.basename(p['file']) == 'example-grid.json' }
+          raise "пример пакета не в каталоге: #{catalog['packages'].map { |p| p['file'] }}" if entry.nil?
+          raise 'пакет помечен невалидным' unless entry['valid']
+          raise "интерфейс каталога: #{entry['inputs'].length}/#{entry['outputs'].length}" unless entry['inputs'].length == 3 && entry['outputs'].length == 1
+          raise "подграф в карточке: #{entry['nodes']}" unless entry['nodes'] == 3 && entry['links'] == 4
+
+          imported = api.dispatch('import_group', { 'path' => entry['file'] })
+          raise "импорт из каталога: #{imported['message'] || imported['error']}" unless imported['ok']
+          new_id = imported['imported'].first['id']
+          raise "ожидан id из файла: #{new_id}" unless new_id == 'example-grid'
+
+          # Повторный импорт того же файла — суффикс, а не замена.
+          again = api.dispatch('import_group', { 'path' => entry['file'] })
+          raise 'повторный импорт не прошёл' unless again['ok']
+          second_id = again['imported'].first['id']
+          raise "дубликат каталога: #{second_id}" unless second_id == 'example-grid-1'
+
+          [new_id, second_id].each do |id|
+            removed = api.dispatch('remove_group', { 'group' => id })
+            raise "remove_group #{id} не прошёл" unless removed['ok']
+          end
+
+          { 'dir' => File.basename(catalog['dir']), 'entry' => entry['id'],
+            'inputs' => entry['inputs'].length, 'duplicate' => second_id }
         end
 
         check(results, '14_один_шаг_undo_на_apply') do
