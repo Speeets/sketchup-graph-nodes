@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "id": "graph-2",
+  "name": "Kirpichnaya Stena",
+  "nodes": [
+    {
+      "id": "grid",
+      "type": "gn.points.grid",
+      "position": [
+        -260,
+        0
+      ],
+      "params": {
+        "count_x": 25,
+        "count_y": 33,
+        "dx": 120.0,
+        "dy": 60.0
+      }
+    },
+    {
+      "id": "out",
+      "type": "gn.output.group",
+      "position": [
+        180,
+        0
+      ],
+      "params": {
+        "name": "Kirpichnaya Stena",
+        "mode": "group"
+      }
+    },
+    {
+      "id": "tilt",
+      "type": "gn.geometry.transform",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "rotation": [
+          90.0,
+          0.0,
+          0.0
+        ],
+        "transform_points": true
+      }
+    },
+    {
+      "id": "bricks",
+      "type": "gn.instances.on_points",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "instance": "Kirpich 120"
+      }
+    }
+  ],
+  "links": [
+    {
+      "from": {
+        "node": "grid",
+        "port": "geometry",
+        "index": 0
+      },
+      "to": {
+        "node": "tilt",
+        "port": "geometry",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "bricks",
+        "port": "geometry",
+        "index": 0
+      },
+      "to": {
+        "node": "out",
+        "port": "geometry",
+        "index": 0
+      }
+    },
+    {
+      "from": {
+        "node": "tilt",
+        "port": "geometry",
+        "index": 0
+      },
+      "to": {
+        "node": "bricks",
+        "port": "points",
+        "index": 0
+      }
+    }
+  ]
+}
