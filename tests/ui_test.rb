@@ -522,6 +522,14 @@ module GN
           missing = assets.reject { |_file, exist| exist }.map(&:first)
           raise "нет файлов интерфейса: #{missing.join(', ')}" unless missing.empty?
 
+          # Маркеры полировки холста: множественное выделение, рамка, drag связи.
+          app = File.read(File.join(GN::UI::Dialog::UI_DIR, 'app.js'))
+          html = File.read(File.join(GN::UI::Dialog::UI_DIR, 'graph_editor.html'))
+          %w[state.sel marquee linkDraft completeLink].each do |marker|
+            raise "app.js не содержит #{marker}" unless app.include?(marker)
+          end
+          raise 'нет div#marquee в разметке' unless html.include?('id="marquee"')
+
           { 'visible' => true, 'assets' => assets.length,
             'bridge_commands' => GN::UI::Dialog.commands.length,
             'js_errors' => GN::UI::Dialog.client_errors.length }

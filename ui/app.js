@@ -88,7 +88,8 @@
     graphs: [], active: null, types: [], groups: [], problems: [],
     crumbs: {}, catalog: null,
     view: { x: 60, y: 40, k: 1 },
-    linkDraft: null, drag: null, pan: null
+    linkDraft: null, drag: null, pan: null,
+    sel: {}, marquee: null
   };
 
   function el(id) { return document.getElementById(id); }
@@ -223,7 +224,7 @@
     var t = typeOf(node.type, node);
     var layout = portLayout(node);
     var box = document.createElement('div');
-    box.className = 'node';
+    box.className = 'node' + (state.sel[node.id] ? ' selected' : '');
     box.dataset.node = node.id;
     box.style.left = (node.position[0] * state.view.k + state.view.x) + 'px';
     box.style.top = (node.position[1] * state.view.k + state.view.y) + 'px';
@@ -570,8 +571,21 @@
 
   function startNodeDrag(ev, node) {
     ev.preventDefault();
-    state.drag = { node: node, sx: ev.clientX, sy: ev.clientY, ox: node.position[0], oy: node.position[1] };
+    var additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    if (additive) {
+      state.sel[node.id] = !state.sel[node.id];
+    } else if (!state.sel[node.id]) {
+      state.sel = {};
+      state.sel[node.id] = true;
+    }
+    var g = graph();
+    var items = [];
+    g.nodes.forEach(function (n) {
+      if (state.sel[n.id]) { items.push({ node: n, ox: n.position[0], oy: n.position[1] }); }
+    });
+    state.drag = { items: items, sx: ev.clientX, sy: ev.clientY };
     document.body.classList.add('dragging');
+    render();
   }
 
   document.addEventListener('mousemove', function (ev) {
@@ -581,10 +595,17 @@
       state.linkDraft.my = ev.clientY - host.top;
       renderGhost();
     }
+    if (state.marquee) {
+      state.marquee.mx = ev.clientX;
+      state.marquee.my = ev.clientY;
+      paintMarquee();
+    }
     if (state.drag) {
       var dx = (ev.clientX - state.drag.sx) / state.view.k;
       var dy = (ev.clientY - state.drag.sy) / state.view.k;
-      state.drag.node.position = [Math.round(state.drag.ox + dx), Math.round(state.drag.oy + dy)];
+      state.drag.items.forEach(function (item) {
+        item.node.position = [Math.round(item.ox + dx), Math.round(item.oy + dy)];
+      });
       render();
     } else if (state.pan) {
       state.view.x = state.pan.ox + (ev.clientX - state.pan.sx);
@@ -604,22 +625,80 @@
         completeLink(target.dataset.node, target.dataset.port);
       }
     }
+    if (state.marquee) {
+      finishMarquee();
+    }
     if (state.drag) {
       var g = graph();
-      call('move_node', { graph: g.id, node: state.drag.node.id, x: state.drag.node.position[0], y: state.drag.node.position[1] });
+      state.drag.items.forEach(function (item) {
+        call('move_node', { graph: g.id, node: item.node.id, x: item.node.position[0], y: item.node.position[1] });
+      });
       state.drag = null;
     }
     state.pan = null;
     el('canvas').classList.remove('panning');
   });
 
+  /* Рамка выделения: Shift + тяга по пустому месту. Обычная тяга — pan. */
+  function paintMarquee() {
+    var host = el('canvas-wrap').getBoundingClientRect();
+    var m = state.marquee;
+    var box = el('marquee');
+    box.style.left = Math.min(m.sx, m.mx) - host.left + 'px';
+    box.style.top = Math.min(m.sy, m.my) - host.top + 'px';
+    box.style.width = Math.abs(m.mx - m.sx) + 'px';
+    box.style.height = Math.abs(m.my - m.sy) + 'px';
+    box.classList.remove('hidden');
+  }
+
+  function finishMarquee() {
+    var host = el('canvas-wrap').getBoundingClientRect();
+    var m = state.marquee;
+    var g = graph();
+    var x1 = Math.min(m.sx, m.mx), x2 = Math.max(m.sx, m.mx);
+    var y1 = Math.min(m.sy, m.my), y2 = Math.max(m.sy, m.my);
+    var next = {};
+    if (g) {
+      g.nodes.forEach(function (node) {
+        var nx = node.position[0] * state.view.k + state.view.x + host.left;
+        var ny = node.position[1] * state.view.k + state.view.y + host.top;
+        var right = nx + NODE_W * state.view.k;
+        var bottom = ny + portLayout(node).height * state.view.k;
+        if (right >= x1 && nx <= x2 && bottom >= y1 && ny <= y2) { next[node.id] = true; }
+      });
+    }
+    state.marquee = null;
+    el('marquee').classList.add('hidden');
+    state.sel = next;
+    render();
+  }
+
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape') { state.linkDraft = null; renderGhost(); }
+    if (ev.key === 'Escape') {
+      state.linkDraft = null;
+      state.sel = {};
+      renderGhost();
+      render();
+    }
+    // Del/Backspace вне поля ввода — удалить выделенные ноды.
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && Object.keys(state.sel).length) {
+      var tag = ev.target && ev.target.tagName ? ev.target.tagName : '';
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { return; }
+      var g = graph();
+      if (!g) { return; }
+      Object.keys(state.sel).forEach(function (id) { call('remove_node', { graph: g.id, node: id }); });
+      state.sel = {};
+    }
   });
 
   el('canvas').addEventListener('mousedown', function (ev) {
     if (ev.target.closest && ev.target.closest('.node')) { return; }
     if (state.linkDraft) { state.linkDraft = null; renderGhost(); return; }
+    if (ev.shiftKey) {
+      state.marquee = { sx: ev.clientX, sy: ev.clientY, mx: ev.clientX, my: ev.clientY };
+      paintMarquee();
+      return;
+    }
     state.pan = { sx: ev.clientX, sy: ev.clientY, ox: state.view.x, oy: state.view.y };
     el('canvas').classList.add('panning');
   });
