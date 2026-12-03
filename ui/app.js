@@ -6,6 +6,45 @@
 
   var NODE_W = 250, HEAD_H = 34, PORT_H = 22, PAD_BOTTOM = 8;
 
+  /* Палитра типов портов в духе ComfyUI: цвет сокета и связи сразу говорит,
+     какой тип данных течёт по проводу и куда его можно подключить. */
+  var TYPE_COLORS = {
+    geometry:    '#3fa06a',
+    float:       '#d9a13b',
+    int:         '#d9a13b',
+    length_mm:   '#d9a13b',
+    field_float: '#e0b35c',
+    vector:      '#4a9eda',
+    vector_mm:   '#4a9eda',
+    field_vector:'#6ab4e8',
+    bool:        '#d95c4a',
+    field_bool:  '#e07a6a',
+    string:      '#8b96a3',
+    status:      '#8b96a3',
+    component:   '#a678d6',
+    any:         '#cfd6de'
+  };
+  var LINK_DEFAULT = '#4a9eda';
+
+  /* JS-зеркало Graph#compatible? из Ruby: какие widening-приведения
+     разрешены — для подсветки «куда тянуть» при drag связи. */
+  var COERCE = {
+    int: ['float'],
+    float: ['int', 'field_float', 'vector'],
+    length_mm: ['float'],
+    vector: ['field_vector'],
+    vector_mm: ['field_vector', 'vector'],
+    bool: ['field_bool'],
+    field_bool: ['bool'],
+    geometry: ['component']
+  };
+
+  function jsCompatible(from, to) {
+    if (!from || !to || from === to) { return true; }
+    if (from === 'any' || to === 'any') { return true; }
+    return (COERCE[from] || []).indexOf(to) >= 0;
+  }
+
   /* ---------------- мост Ruby <-> JS ---------------- */
 
   var Bridge = {
@@ -470,9 +509,22 @@
     el('links').appendChild(path);
   }
 
+  function portTypeOf(nodeId, portName, kind) {
+    var g = graph();
+    if (!g) { return null; }
+    var found = null;
+    g.nodes.forEach(function (node) {
+      if (node.id !== nodeId) { return; }
+      var t = typeOf(node.type, node);
+      var list = (kind === 'out' ? t.outputs : t.inputs) || [];
+      list.forEach(function (port) { if (port.name === portName) { found = port.type; } });
+    });
+    return found;
+  }
+
   function colorFor(link) {
-    var type = link.to.port.indexOf('field') >= 0 ? '#d9a13b' : '#4a9eda';
-    return type;
+    var type = portTypeOf(link.from.node, link.from.port, 'out');
+    return TYPE_COLORS[type] || LINK_DEFAULT;
   }
 
   function portRect(nodeId, portName, kind) {
@@ -499,6 +551,7 @@
     var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('id', 'ghost-path');
     path.setAttribute('d', bezier(from, { x: state.linkDraft.mx, y: state.linkDraft.my }));
+    path.setAttribute('stroke', TYPE_COLORS[state.linkDraft.type] || LINK_DEFAULT);
     svg.appendChild(path);
   }
 
@@ -551,7 +604,8 @@
     if (kind === 'out') {
       var rect = portRect(nodeId, port.name, 'out') || { x: 0, y: 0 };
       state.linkDraft = { node: nodeId, port: port.name, type: port.type, mx: rect.x, my: rect.y };
-      toast('Отпустите на входе другой ноды или кликните по нему', 'ok');
+      markCompatible(port.type);
+      toast('Подсвечены подходящие входы; отпустите на одном из них', 'ok');
       renderGhost();
       return;
     }
@@ -562,10 +616,26 @@
     completeLink(nodeId, port.name);
   }
 
+  /* ComfyUI-подсветка: пока тянем связь, все совместимые входы
+     (по правилам Graph#compatible?) подсвечиваются кольцом. */
+  function markCompatible(fromType) {
+    var ports = document.querySelectorAll('.port.in');
+    for (var i = 0; i < ports.length; i++) {
+      var ptype = ports[i].dataset.ptype;
+      if (jsCompatible(fromType, ptype)) { ports[i].classList.add('dot-ok'); }
+    }
+  }
+
+  function clearCompatible() {
+    var marked = document.querySelectorAll('.port.dot-ok');
+    for (var i = 0; i < marked.length; i++) { marked[i].classList.remove('dot-ok'); }
+  }
+
   function completeLink(nodeId, portName) {
     var g = graph();
     var draft = state.linkDraft;
     state.linkDraft = null;
+    clearCompatible();
     call('link', { graph: g.id, from: { node: draft.node, port: draft.port }, to: { node: nodeId, port: portName } });
   }
 
@@ -677,6 +747,7 @@
     if (ev.key === 'Escape') {
       state.linkDraft = null;
       state.sel = {};
+      clearCompatible();
       renderGhost();
       render();
     }
@@ -693,7 +764,7 @@
 
   el('canvas').addEventListener('mousedown', function (ev) {
     if (ev.target.closest && ev.target.closest('.node')) { return; }
-    if (state.linkDraft) { state.linkDraft = null; renderGhost(); return; }
+    if (state.linkDraft) { state.linkDraft = null; clearCompatible(); renderGhost(); return; }
     if (ev.shiftKey) {
       state.marquee = { sx: ev.clientX, sy: ev.clientY, mx: ev.clientX, my: ev.clientY };
       paintMarquee();

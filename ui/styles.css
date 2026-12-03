@@ -90,10 +90,29 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
   width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel);
   cursor: crosshair; flex: none;
 }
-.port.in .dot:hover { border-color: var(--accent); }
+/* Цвет сокета = тип данных (ComfyUI-стиль): видно, что течёт по проводу
+   и куда можно тянуть связь. Синхронно с TYPE_COLORS в app.js. */
+.port[data-ptype="geometry"]    .dot { background: #3fa06a; border-color: #3fa06a; }
+.port[data-ptype="float"]       .dot { background: #d9a13b; border-color: #d9a13b; }
+.port[data-ptype="int"]         .dot { background: #d9a13b; border-color: #d9a13b; }
+.port[data-ptype="length_mm"]   .dot { background: #d9a13b; border-color: #d9a13b; }
+.port[data-ptype="field_float"] .dot { background: #e0b35c; border-color: #e0b35c; }
+.port[data-ptype="vector"]      .dot { background: #4a9eda; border-color: #4a9eda; }
+.port[data-ptype="vector_mm"]   .dot { background: #4a9eda; border-color: #4a9eda; }
+.port[data-ptype="field_vector"].dot { background: #6ab4e8; border-color: #6ab4e8; }
+.port[data-ptype="bool"]        .dot { background: #d95c4a; border-color: #d95c4a; }
+.port[data-ptype="field_bool"]  .dot { background: #e07a6a; border-color: #e07a6a; }
+.port[data-ptype="string"]      .dot { background: #8b96a3; border-color: #8b96a3; }
+.port[data-ptype="status"]      .dot { background: #8b96a3; border-color: #8b96a3; }
+.port[data-ptype="component"]   .dot { background: #a678d6; border-color: #a678d6; }
+.port[data-ptype="any"]         .dot { background: #cfd6de; border-color: #cfd6de; }
+
+/* Подсветка совместимых входов, пока тянется связь. */
+.port.dot-ok .dot { box-shadow: 0 0 0 3px rgba(74, 158, 218, .45); }
+.port.in .dot:hover { border-color: #fff; }
 .port.out { justify-content: flex-end; text-align: right; }
-.port.out .dot:hover { border-color: var(--ok); }
-.port.linked .dot { background: var(--accent); border-color: var(--accent); }
+.port.out .dot:hover { border-color: #fff; }
+.port.linked .dot { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--line); }
 .port .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .port .name.renameable { cursor: pointer; border-bottom: 1px dotted #888; }
 .port .name.renameable:hover { color: #fff; border-bottom-color: #fff; }

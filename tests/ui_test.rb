@@ -590,7 +590,7 @@ module GN
           # Маркеры полировки холста: множественное выделение, рамка, drag связи.
           app = File.read(File.join(GN::UI::Dialog::UI_DIR, 'app.js'))
           html = File.read(File.join(GN::UI::Dialog::UI_DIR, 'graph_editor.html'))
-          %w[state.sel marquee linkDraft completeLink].each do |marker|
+          %w[state.sel marquee linkDraft completeLink TYPE_COLORS jsCompatible].each do |marker|
             raise "app.js не содержит #{marker}" unless app.include?(marker)
           end
           raise 'нет div#marquee в разметке' unless html.include?('id="marquee"')
