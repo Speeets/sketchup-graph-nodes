@@ -68,16 +68,19 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
 .node.selected { border-color: var(--accent); }
 .node.has-error { border-color: var(--err); }
 .node-head {
-  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px;
   background: var(--panel-2); border-radius: 6px 6px 0 0; cursor: move; border-bottom: 1px solid var(--line);
 }
-.node-head .label { font-weight: 600; }
-.node-head .id { color: var(--muted); font: 11px var(--mono); }
-.node-head .kill { margin-left: auto; cursor: pointer; color: var(--muted); padding: 0 4px; }
+.node-head .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-head .id { color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
+.node-head .kill { margin-left: auto; cursor: pointer; color: var(--muted); padding: 0 4px; flex: none; }
 .node-head .kill:hover { color: var(--err); }
 .node-cat { color: var(--accent); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
 
-.port { position: relative; display: flex; align-items: center; gap: 6px; padding: 3px 10px; min-height: 22px; }
+/* Высота шапки и каждого ряда портов фиксирована и совпадает с константами
+   app.js (HEAD_H=34, PORT_H=22): иначе перенос подписи раздувает ряд, а
+   рамка карточки заканчивается посреди портов. */
+.port { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 22px; }
 .port .dot {
   width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel);
   cursor: crosshair; flex: none;
@@ -86,19 +89,21 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
 .port.out { justify-content: flex-end; text-align: right; }
 .port.out .dot:hover { border-color: var(--ok); }
 .port.linked .dot { background: var(--accent); border-color: var(--accent); }
-.port .name { font-size: 12px; }
+.port .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .port .name.renameable { cursor: pointer; border-bottom: 1px dotted #888; }
 .port .name.renameable:hover { color: #fff; border-bottom-color: #fff; }
-.port .type { color: var(--muted); font: 10px var(--mono); margin-left: auto; }
-.port .editor { margin-left: auto; display: flex; gap: 3px; align-items: center; }
+.port .type { color: var(--muted); font: 10px var(--mono); margin-left: auto; flex: none; }
+.port .editor { margin-left: auto; display: flex; gap: 3px; align-items: center; flex: none; }
 .port .editor input[type="range"] {
-  width: 64px; padding: 0; margin: 0; accent-color: var(--accent);
+  width: 64px; height: 14px; padding: 0; margin: 0; accent-color: var(--accent);
   background: transparent; border: none;
 }
-.port .editor input[type="number"] { width: 62px; padding: 2px 4px; font: 11px var(--mono); }
+.port .editor input[type="number"] { width: 62px; height: 16px; padding: 0 4px; font: 11px var(--mono); line-height: 14px; }
 .port .editor input[type="number"].num { width: 46px; }
-.port .editor input[type="text"] { width: 96px; padding: 2px 4px; font: 11px var(--mono); }
-.port .field-badge { color: var(--warn); font: 10px var(--mono); margin-left: auto; }
+.port .editor input[type="number"].axis { width: 44px; }
+.port .editor input[type="text"] { width: 96px; height: 16px; padding: 0 4px; font: 11px var(--mono); line-height: 14px; }
+.port .editor input[type="checkbox"] { width: 13px; height: 13px; margin: 0; }
+.port .field-badge { color: var(--warn); font: 10px var(--mono); margin-left: auto; flex: none; }
 
 #toast {
   position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);

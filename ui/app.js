@@ -270,12 +270,13 @@
     var dot = document.createElement('span');
     dot.className = 'dot';
     dot.title = kind === 'in' ? 'клик — подключить поле/ноду' : 'клик — начать связь';
-    dot.addEventListener('click', function (ev) { ev.stopPropagation(); onPortClick(node.id, port, kind); });
+    dot.addEventListener('mousedown', function (ev) { ev.stopPropagation(); onPortDown(ev, node.id, port, kind); });
     row.appendChild(dot);
 
     var name = document.createElement('span');
     name.className = 'name';
     name.textContent = port.label || port.name;
+    name.title = port.label || port.name;
     if (g.id.indexOf('group:') === 0 &&
         (node.type === 'gn.group.input' || node.type === 'gn.group.output')) {
       name.className = 'name renameable';
@@ -322,6 +323,7 @@
       ['x', 'y', 'z'].forEach(function (axis, i) {
         var input = document.createElement('input');
         input.type = 'number';
+        input.className = 'axis';
         input.step = 'any';
         input.value = Number(base[i] || 0);
         input.title = axis;
@@ -542,12 +544,13 @@
 
   /* ---------------- взаимодействия ---------------- */
 
-  function onPortClick(nodeId, port, kind) {
+  function onPortDown(ev, nodeId, port, kind) {
+    ev.preventDefault();
     var g = graph();
     if (kind === 'out') {
       var rect = portRect(nodeId, port.name, 'out') || { x: 0, y: 0 };
       state.linkDraft = { node: nodeId, port: port.name, type: port.type, mx: rect.x, my: rect.y };
-      toast('Клик по входу другой ноды завершит связь', 'ok');
+      toast('Отпустите на входе другой ноды или кликните по нему', 'ok');
       renderGhost();
       return;
     }
@@ -555,9 +558,14 @@
       call('unlink', { graph: g.id, node: nodeId, port: port.name });
       return;
     }
+    completeLink(nodeId, port.name);
+  }
+
+  function completeLink(nodeId, portName) {
+    var g = graph();
     var draft = state.linkDraft;
     state.linkDraft = null;
-    call('link', { graph: g.id, from: { node: draft.node, port: draft.port }, to: { node: nodeId, port: port.name } });
+    call('link', { graph: g.id, from: { node: draft.node, port: draft.port }, to: { node: nodeId, port: portName } });
   }
 
   function startNodeDrag(ev, node) {
@@ -586,7 +594,16 @@
     }
   });
 
-  document.addEventListener('mouseup', function () {
+  document.addEventListener('mouseup', function (ev) {
+    if (state.linkDraft) {
+      // Завершение drag: отпустил точку на входе другой ноды — связь готова.
+      // Отпускание на том же выходе (обычный клик) оставляет черновик,
+      // тогда связь ставится кликом по целевому входу.
+      var target = ev.target.closest ? ev.target.closest('.port.in') : null;
+      if (target && target.dataset.node !== state.linkDraft.node) {
+        completeLink(target.dataset.node, target.dataset.port);
+      }
+    }
     if (state.drag) {
       var g = graph();
       call('move_node', { graph: g.id, node: state.drag.node.id, x: state.drag.node.position[0], y: state.drag.node.position[1] });
