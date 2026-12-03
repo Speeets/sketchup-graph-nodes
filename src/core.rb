@@ -3,7 +3,7 @@
 # Базовые типы, единицы, ошибки, детерминированный RNG.
 
 module GN
-  VERSION = '0.2.0'
+  VERSION = '0.3.0'
   DICT    = 'gn_nodes' # имя AttributeDictionary, в котором живёт сериализованный граф
   SCHEMA  = 1
 
@@ -103,6 +103,18 @@ module GN
   class << self
     def num(value, default = 0.0)
       Units.num(value, default)
+    end
+
+    # Булево значение из JSON/Ruby: true/false, числа, строки «да/нет».
+    # Маски (field_bool) хранят именно такие значения на элемент.
+    def truthy?(value, default = false)
+      case value
+      when nil then default
+      when true, false then value
+      when Numeric then value != 0
+      else
+        %w[true 1 yes да on].include?(value.to_s.strip.downcase)
+      end
     end
 
     def mm(value)

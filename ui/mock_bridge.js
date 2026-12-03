@@ -102,7 +102,7 @@
       if (cmd === 'node_types') {
         var cats = [];
         types().forEach(function (t) { if (cats.indexOf(t.category) < 0) { cats.push(t.category); } });
-        return { ok: true, categories: cats.sort(), types: types() };
+        return { ok: true, categories: cats.sort(), types: types(), groups: [] };
       }
       if (cmd === 'hello') { return { ok: true, version: 'mock', su: 'mock', bridge: 'gn' }; }
       if (cmd === 'dom_report' || cmd === 'client_error') { return { ok: true }; }

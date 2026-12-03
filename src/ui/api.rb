@@ -19,7 +19,8 @@ module GN
                     set_param add_node remove_node move_node link unlink
                     rename_graph new_graph duplicate_graph remove_graph
                     apply preview hide_preview save reload
-                    export import clear_output].freeze
+                    export import clear_output
+                    groups create_group remove_group].freeze
 
       class << self
         def dispatch(command, payload)
@@ -28,6 +29,7 @@ module GN
 
           return fail(unknown: "неизвестная команда: #{command}") unless COMMANDS.include?(command.to_s)
 
+          ensure_groups
           send(command.to_s, payload)
         rescue GN::Error => e
           fail(error: e.class.name.split('::').last, message: e.message)
@@ -39,11 +41,15 @@ module GN
         # --- чтение -------------------------------------------------------
 
         def node_types(_payload = {})
-          grouped = GN::Node.registry.values.group_by(&:category)
+          visible = GN::Node.registry.values.reject do |klass|
+            %w[gn.group gn.group.input gn.group.output].include?(klass.type_id.to_s)
+          end
+          grouped = visible.group_by(&:category)
           {
             'ok' => true,
             'categories' => grouped.keys.sort,
-            'types' => GN::Node.registry.values.map(&:descriptor)
+            'types' => visible.map(&:descriptor),
+            'groups' => GN::GroupLibrary.all.map(&:summary)
           }
         end
 
@@ -199,6 +205,43 @@ module GN
             'note' => "граф #{target.id} удалён, контейнеров снято: #{removed}" }
         end
 
+        # --- группы -------------------------------------------------------
+
+        def groups(_payload = {})
+          { 'ok' => true, 'groups' => GN::GroupLibrary.all.map(&:summary) }
+        end
+
+        # Создаёт Node Group из набора нод текущего графа: внешние входы/выходы
+        # становятся портами интерфейса, а на холсте остаётся одна нода Group.
+        def create_group(payload)
+          target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
+          ids = Array(payload['nodes']).map(&:to_s)
+          group = GN::GroupBuilder.create(target, ids,
+                                         name: payload['name'], id: payload['id'])
+          persist
+          { 'ok' => true, 'graph' => target.to_h, 'problems' => target.validate,
+            'group' => group.summary, 'groups' => GN::GroupLibrary.all.map(&:summary),
+            'note' => "группа #{group.id} создана из #{ids.length} нод" }
+        end
+
+        def remove_group(payload)
+          id = payload['group'].to_s
+          group = GN::GroupLibrary.find(id)
+          return fail(unknown: "группа не найдена: #{id}") if group.nil?
+
+          used = store.select do |graph|
+            graph.nodes.values.any? { |node| node.class.type_id == 'gn.group' && node.param('group').to_s == id }
+          end
+          return fail(message: "группа используется графами: #{used.map(&:id).join(', ')}") unless used.empty?
+
+          GN::GroupLibrary.remove(id)
+          persist
+          { 'ok' => true, 'groups' => GN::GroupLibrary.all.map(&:summary),
+            'note' => "группа #{id} удалена" }
+        end
+
         # --- выполнение ---------------------------------------------------
 
         def apply(payload)
@@ -247,6 +290,7 @@ module GN
 
         def reload(_payload = {})
           @graphs = GN::Serializer.load(Sketchup.active_model)
+          GN::GroupLibrary.clear
           @caches = {}
           graphs_payload
         end
@@ -268,14 +312,16 @@ module GN
           path = payload['path'].to_s
           return fail(message: 'не указан файл') if path.empty? || !File.exist?(path)
 
-          graphs = GN::Serializer.import_file(path)
+          graphs, groups = GN::Serializer.import_bundle(path)
           @caches = {}
           graphs.each do |graph|
             index = store.index { |existing| existing.id == graph.id }
             index ? store[index] = graph : store << graph
           end
+          groups.each { |group| GN::GroupLibrary.add(group) }
           persist
-          graphs_payload
+          { 'ok' => true, 'graphs' => store.map(&:to_h), 'active' => store.first&.id,
+            'state' => state_payload, 'groups' => GN::GroupLibrary.all.map(&:summary) }
         end
 
         private
@@ -292,7 +338,16 @@ module GN
         end
 
         def persist
-          GN::Serializer.dump(Sketchup.active_model, store)
+          count = GN::Serializer.dump(Sketchup.active_model, store)
+          GN::Serializer.dump_groups(Sketchup.active_model, GN::GroupLibrary.all)
+          count
+        end
+
+        # Группы читаются из модели один раз за сессию UiApi. Прямые тесты могут
+        # добавить определение в GroupLibrary до первого dispatch — флаг loaded
+        # уже стоит, поэтому хранилище не перезатрётся.
+        def ensure_groups
+          GN::GroupLibrary.ensure_loaded(Sketchup.active_model)
         end
 
         # Персистентный кэш вычислений на граф: переносим его между preview и

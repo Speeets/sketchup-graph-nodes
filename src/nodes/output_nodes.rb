@@ -16,6 +16,16 @@ module GN
       output 'status', type: :status, label: 'Статус'
       output 'geometry', type: :geometry, label: 'Геометрия (транзит)'
 
+      # Явные accessors важны при dev-перезагрузке: старая версия плагина могла
+      # переопределить их на динамические порты Group Output подграфа.
+      def input_defs
+        self.class.inputs
+      end
+
+      def output_defs
+        self.class.outputs
+      end
+
       def compute(ctx)
         geometry = ctx.geometry('geometry')
         name     = ctx.string('name', 'GN Output')

@@ -10,6 +10,10 @@ module GN
         "graphs_v#{GN::SCHEMA}"
       end
 
+      def groups_key
+        "groups_v#{GN::SCHEMA}"
+      end
+
       # --- внутри модели --------------------------------------------------
 
       def dump(model, graphs)
@@ -30,6 +34,26 @@ module GN
         data.map { |h| Graph.from_h(h) }
       rescue StandardError => e
         model.active_view.status_text = "GraphNodes: граф не прочитан — #{e.message}"
+        []
+      end
+
+      def dump_groups(model, groups)
+        dict = model.attribute_dictionary(GN::DICT, true)
+        dict[groups_key] = ::JSON.generate(Array(groups).map(&:to_h))
+        dict['updated_at'] = Time.now.utc.iso8601 rescue Time.now.utc.to_s
+        Array(groups).length
+      end
+
+      def load_groups(model)
+        dict = model.attribute_dictionary(GN::DICT, false)
+        return [] if dict.nil?
+
+        raw = dict[groups_key]
+        return [] if raw.nil? || raw.to_s.empty?
+
+        ::JSON.parse(raw.to_s).map { |h| NodeGroup.from_h(h) }
+      rescue StandardError => e
+        model.active_view.status_text = "GraphNodes: группы не прочитаны — #{e.message}"
         []
       end
 
@@ -60,16 +84,39 @@ module GN
 
       def export_model(model, path)
         graphs = load(model)
-        File.binwrite(path, ::JSON.pretty_generate(graphs.map(&:to_h)))
+        bundle = {
+          'schema' => GN::SCHEMA,
+          'graphs' => graphs.map(&:to_h),
+          'groups' => GroupLibrary.all.map(&:to_h)
+        }
+        File.binwrite(path, ::JSON.pretty_generate(bundle))
         graphs.length
       end
 
-      # Файл может содержать один граф {...} или список [{}] — экспортируем мы
-      # и так, и этак (export = один граф, export_model = список).
+      # Файл может содержать один граф {...}, список [{}] или бандл
+      # {schema, graphs, groups}. Для совместимости import_file возвращает
+      # только графы; полный набор читает import_bundle.
       def import_file(path)
+        import_bundle(path).first
+      end
+
+      def import_bundle(path)
         data = ::JSON.parse(File.binread(path))
-        list = data.is_a?(Array) ? data : [data]
-        list.map { |h| Graph.from_h(h) }
+        case data
+        when Array
+          [data.map { |h| Graph.from_h(h) }, []]
+        when Hash
+          if data.key?('graphs')
+            [
+              Array(data['graphs']).map { |h| Graph.from_h(h) },
+              Array(data['groups']).map { |h| NodeGroup.from_h(h) }
+            ]
+          else
+            [[Graph.from_h(data)], []]
+          end
+        else
+          [[], []]
+        end
       end
 
       # --- поиск графа, которому принадлежит выходной контейнер ----------

@@ -85,7 +85,7 @@
   /* ---------------- состояние ---------------- */
 
   var state = {
-    graphs: [], active: null, types: [], problems: [],
+    graphs: [], active: null, types: [], groups: [], problems: [],
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null
   };
@@ -95,7 +95,20 @@
     for (var i = 0; i < state.graphs.length; i++) { if (state.graphs[i].id === state.active) { return state.graphs[i]; } }
     return state.graphs[0] || null;
   }
-  function typeOf(typeId) {
+  function groupById(id) {
+    for (var i = 0; i < state.groups.length; i++) { if (state.groups[i].id === id) { return state.groups[i]; } }
+    return null;
+  }
+  function typeOf(typeId, node) {
+    if (typeId === 'gn.group' && node && node.params) {
+      var group = groupById(node.params.group);
+      if (group) {
+        return {
+          type: 'gn.group', label: group.name || group.id, category: 'Группы',
+          inputs: group.inputs || [], outputs: group.outputs || []
+        };
+      }
+    }
     for (var i = 0; i < state.types.length; i++) { if (state.types[i].type === typeId) { return state.types[i]; } }
     return { label: typeId, inputs: [], outputs: [], category: '?' };
   }
@@ -176,7 +189,7 @@
   }
 
   function portLayout(node) {
-    var t = typeOf(node.type);
+    var t = typeOf(node.type, node);
     var inputs = t.inputs || [];
     var outputs = t.outputs || [];
     var rows = inputs.length + outputs.length;
@@ -187,7 +200,7 @@
   }
 
   function renderNode(g, node, layer) {
-    var t = typeOf(node.type);
+    var t = typeOf(node.type, node);
     var layout = portLayout(node);
     var box = document.createElement('div');
     box.className = 'node';
@@ -254,10 +267,11 @@
     wrap.className = 'editor';
     var current = node.params && node.params[port.name] !== undefined ? node.params[port.name] : port.default;
 
-    if (port.type === 'bool') {
+    if (port.type === 'bool' || port.type === 'field_bool') {
       var check = document.createElement('input');
       check.type = 'checkbox';
       check.checked = current === true || current === 'true';
+      if (port.type === 'field_bool') { check.title = 'константа маски; подключите Compare/Boolean для условия'; }
       check.addEventListener('change', function () { commit(g, node, port.name, check.checked); });
       wrap.appendChild(check);
       return wrap;
@@ -580,10 +594,16 @@
       if (filter && (t.label + ' ' + t.type + ' ' + t.category).toLowerCase().indexOf(filter) < 0) { return; }
       (byCat[t.category] = byCat[t.category] || []).push(t);
     });
+    state.groups.forEach(function (group) {
+      var label = group.name || group.id;
+      if (filter && (label + ' gn.group ' + group.id).toLowerCase().indexOf(filter) < 0) { return; }
+      (byCat['Группы'] = byCat['Группы'] || []).push({ type: 'gn.group', label: label, category: 'Группы', group: group.id });
+    });
     Object.keys(byCat).sort().forEach(function (cat) {
       html += '<div class="palette-cat">' + esc(cat) + '</div>';
       byCat[cat].forEach(function (t) {
-        html += '<div class="palette-item" data-type="' + esc(t.type) + '"><span>' + esc(t.label) +
+        html += '<div class="palette-item" data-type="' + esc(t.type) +
+          (t.group ? '" data-group="' + esc(t.group) : '') + '"><span>' + esc(t.label) +
           '</span><span class="t">' + esc(t.type) + '</span></div>';
       });
     });
@@ -598,7 +618,10 @@
     var rect = el('canvas-wrap').getBoundingClientRect();
     var x = Math.round((rect.width / 2 - state.view.x) / state.view.k);
     var y = Math.round((rect.height / 2 - state.view.y) / state.view.k);
-    call('add_node', { graph: g.id, type: item.dataset.type, x: x, y: y });
+    call('add_node', {
+      graph: g.id, type: item.dataset.type, x: x, y: y,
+      params: item.dataset.group ? { group: item.dataset.group } : {}
+    });
   });
 
   el('palette-filter').addEventListener('input', renderPalette);
@@ -697,6 +720,7 @@
     }
     call('node_types', {}).then(function (res) {
       state.types = res.types || [];
+      state.groups = res.groups || [];
       Mock.types = state.types;
       renderPalette();
       return call('graphs', {});

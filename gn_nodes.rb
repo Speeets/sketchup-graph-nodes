@@ -25,6 +25,7 @@ end
   node
   graph
   serializer
+  group
   builder
   evaluator
   preview
@@ -36,7 +37,9 @@ end
   nodes/point_nodes
   nodes/math_nodes
   nodes/instance_nodes
+  nodes/mask_nodes
   nodes/output_nodes
+  nodes/group_nodes
 ].each { |part| load File.join(GN::ROOT, 'src', "#{part}.rb") }
 
 module GN
@@ -112,12 +115,16 @@ unless defined?(GN::MENU_READY)
     path = UI.openpanel('Импорт графа', '', 'json')
     next unless path
 
-    graph = GN::Serializer.load_json_file(path)
-    graphs = GN::Serializer.load(Sketchup.active_model)
-    graphs.reject! { |g| g.id == graph.id }
-    graphs << graph
-    GN::Serializer.dump(Sketchup.active_model, graphs)
-    res = GN::Evaluator.rebuild(graph)
+    graphs, groups = GN::Serializer.import_bundle(path)
+    saved = GN::Serializer.load(Sketchup.active_model)
+    graphs.each do |graph|
+      saved.reject! { |existing| existing.id == graph.id }
+      saved << graph
+    end
+    groups.each { |group| GN::GroupLibrary.add(group) }
+    GN::Serializer.dump(Sketchup.active_model, saved)
+    GN::Serializer.dump_groups(Sketchup.active_model, GN::GroupLibrary.all)
+    res = graphs.empty? ? { 'ok' => true, 'graphs' => [] } : GN::Evaluator.rebuild(graphs.first)
     UI.messagebox(GN::Evaluator.format_report(res))
   end
 

@@ -86,6 +86,7 @@ module GN
       input 'translation', type: :field_vector, default: [0, 0, 0], label: 'Перенос (поле), дюймы'
       input 'rotation', type: :field_vector, default: [0, 0, 0], label: 'Поворот (поле), °'
       input 'scale', type: :field_float, default: 1.0, label: 'Масштаб (поле)'
+      input 'selection', type: :field_bool, default: true, label: 'Выбор (маска)'
       input 'max_count', type: :int, default: 0, label: 'Лимит (0 = без лимита)', min: 0, max: 5000, step: 1
       output 'geometry', type: :geometry, label: 'Геометрия'
       output 'count', type: :int, label: 'Экземпляров'
@@ -98,16 +99,25 @@ module GN
         move       = ctx.field('translation', GN::ZERO3)
         turn       = ctx.field('rotation', GN::ZERO3)
         size       = ctx.field('scale', 1.0)
+        selection  = ctx.field_bool('selection', true)
         order      = param('order', 'zyx').to_s
 
-        total = points.element_count
+        raw_total = points.element_count
         limit = ctx.integer('max_count', 0, 0, HARD_LIMIT)
-        total = limit if limit.positive? && limit < total
 
         result = GN::Geometry.new
-        total.times do |index|
+        skipped = 0
+        index = 0
+        while index < raw_total
           context = ctx.sample(points, index)
-          local   = GN.transformation(
+          index += 1
+          unless GN.truthy?(selection.sample(context))
+            skipped += 1
+            next
+          end
+          break if limit.positive? && result.instances.length >= limit
+
+          local = GN.transformation(
             translation: base_position(points, context) + GN.vec(move.sample(context)),
             rotation: GN.vec(turn.sample(context)),
             scale: sample_scale(size, context),
@@ -115,9 +125,11 @@ module GN
           )
           result.instances << GN::Instance.new(definition, local, definition.name.to_s)
         end
-        result.notes << "лимит экземпляров #{limit} меньше числа точек #{points.element_count}" if limit.positive? && limit < points.element_count
+        if limit.positive? && result.instances.length >= limit && (raw_total - skipped) > result.instances.length
+          result.notes << "лимит экземпляров #{limit} меньше выбранных точек #{raw_total - skipped}"
+        end
 
-        { 'geometry' => result, 'count' => total }
+        { 'geometry' => result, 'count' => result.instances.length }
       end
 
       private

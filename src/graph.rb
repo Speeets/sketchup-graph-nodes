@@ -165,6 +165,7 @@ module GN
     def validate
       problems = []
       @nodes.each_value do |node|
+        problems.concat(node.config_problems)
         node.input_defs.each do |defn|
           next unless defn['required']
 
@@ -260,6 +261,8 @@ module GN
       return true if to_type == :field_vector && [:vector, :vector_mm].include?(from_type)
       return true if to_type == :vector && from_type == :vector_mm
       return true if [:vector, :vector_mm].include?(to_type) && from_type == :float
+      return true if to_type == :field_bool && from_type == :bool
+      return true if to_type == :bool && from_type == :field_bool
       return true if to_type == :component && from_type == :geometry
       return true if to_type == :geometry && [:points, :mesh].include?(from_type)
 
@@ -314,10 +317,14 @@ module GN
 
     # dry_run = true: вычисляем «на черновике», ноды выхода не пишут в модель.
     # Так работает предпросмотр и любые оценки ради отладки.
-    def initialize(graph, model = Sketchup.active_model, cache = {}, dry: false)
+    #
+    # overrides — значения нод, которые не надо вычислять: так Group Input
+    # получает аргументы внешнего Group-нода, не зная о родительском графе.
+    def initialize(graph, model = Sketchup.active_model, cache = {}, dry: false, overrides: {})
       @graph     = graph
       @model     = model
       @cache     = cache
+      @overrides = overrides || {}
       @rands     = {}
       @evaluated = []
       @results   = {}
@@ -348,6 +355,11 @@ module GN
     def node_outputs(node)
       existing = @results[node.id]
       return existing unless existing.nil?
+
+      if @overrides.key?(node.id)
+        @results[node.id] = @overrides[node.id]
+        return @results[node.id]
+      end
 
       signature = cacheable?(node) ? signature_for(node) : nil
       if signature && @cache.key?(signature)
@@ -416,9 +428,11 @@ module GN
 
       @signature_stack[node.id] = true
       begin
-        parts = [node.id, node.class.type_id]
+        parts = [@graph.id.to_s, node.id, node.class.type_id]
         parts << node.params.map { |key, value| "#{key}=#{value.inspect}" }.sort.join(',')
         parts << "model=#{model_token}" if node.model_dependent?
+        revision = node.cache_revision(self)
+        parts << "rev=#{revision}" unless revision.nil?
         node.input_defs.each do |port|
           link = @graph.input_link(node.id, port['name'])
           next if link.nil?
@@ -527,14 +541,7 @@ module GN
     end
 
     def boolean(name, default = false)
-      value = get(name)
-      case value
-      when nil then default
-      when true, false then value
-      when Numeric then value != 0
-      else
-        %w[true 1 yes да on].include?(value.to_s.strip.downcase)
-      end
+      GN.truthy?(get(name), default)
     end
 
     def string(name, default = '')
@@ -606,6 +613,15 @@ module GN
       else
         Field.constant(GN.num(value, GN.num(default)))
       end
+    end
+
+    # Булево поле (маска): константа true/false или Field.
+    def field_bool(name, default = true)
+      value = get(name)
+      return Field.constant(default) if value.nil?
+      return value if value.is_a?(Field)
+
+      Field.constant(GN.truthy?(value, default))
     end
 
     # Контекст для сэмплирования поля по элементу геометрии.

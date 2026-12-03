@@ -1,19 +1,19 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-03 13:47
+- Дата: 2026-12-03 14:52
 - SketchUp 26.2.243 / Ruby 3.2.2
-- Модель: (без имени)
-- Типов нод: 20
-- Команд интерфейса: 23
-- Итог: ALL PASS (39/39)
+- Модель: gn_recovery2.skp
+- Типов нод: 26
+- Команд интерфейса: 26
+- Итог: ALL PASS (42/42)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
-Итог: ALL PASS (19/19)
+Итог: ALL PASS (21/21)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
-| 01_загрузка_и_типы | PASS | {"node_types":20} |
+| 01_загрузка_и_типы | PASS | {"node_types":26} |
 | 02_юниты_box_1000mm | PASS | {"bbox_mm":[1000.0,500.0,250.0]} |
 | 03_поля_детерминированы | PASS | {"random":[0.8633,0.9153,0.8027],"mapped_0_5":1.0} |
 | 04_json_roundtrip_файл | PASS | {"nodes":7,"links":6,"path":"C:\\Users\\user\\AppData\\Local\\Temp/gn_roundtrip.json"} |
@@ -24,23 +24,25 @@
 | 09_детерминизм_трансформаций | PASS | {"compared":15} |
 | 10_кэш_однократного_выполнения | PASS | {"nodes_evaluated":7} |
 | 10b_персистентный_кэш_грязных_веток | PASS | {"first_misses":7,"second_hits":1,"dirty_branch":["grid","inst","out"]} |
+| 10c_маска_и_selection | PASS | {"kept_points":5,"masked_instances":3} |
+| 10d_группы_подграф | PASS | {"points":6,"after_edit":15,"revision":"68fee629"} |
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
 | 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":15174,"container_after_rebuild":15241,"restored_by_undo":15174} |
+| 14_undo_откатывает_всё | PASS | {"container_before":15381,"container_after_rebuild":15448,"restored_by_undo":15381} |
 | 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.081,"cleaned":1} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.085,"cleaned":1} |
 | 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
 
-Итог: ALL PASS (20/20)
+Итог: ALL PASS (21/21)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
-| 01_реестр_команд | PASS | {"commands":23,"unknown_rejected":true} |
-| 02_дескрипторы_палитры | PASS | {"types":20,"categories":6} |
+| 01_реестр_команд | PASS | {"commands":26,"unknown_rejected":true} |
+| 02_дескрипторы_палитры | PASS | {"types":23,"categories":6} |
 | 03_чтение_модели_и_статус | PASS | {"graphs":1,"state_keys":["graphs","managed","model","preview","root_entities","selection","su"]} |
 | 04_новый_граф | PASS | {"nodes":2,"links":1,"graphs":2} |
 | 05_параметры_связи_и_типы | PASS | {"grid":[3,2],"port_error":"несовместимые типы портов: out.status (status) → grid.dx (le"} |
@@ -55,10 +57,11 @@
 | 13b_кэш_предпросмотра | PASS | {"hits":1,"evaluated":1} |
 | 13c_диапазоны_слайдеров | PASS | {"slider_ports":14} |
 | 13d_тихий_set_param | PASS | {"quiet_payload":["ok"]} |
+| 13e_создание_группы | PASS | {"group":"group","inputs":0,"outputs":1,"faces":6} |
 | 14_один_шаг_undo_на_apply | PASS | {"undone_containers":1,"rebuilt":1} |
-| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":4,"js_errors":0} |
-| 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":6,"user_geometry_untouched":true} |
-| 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1} |
+| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":21,"js_errors":0} |
+| 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":18,"user_geometry_untouched":true} |
+| 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1,"groups_left":0} |
 
 ## Состояние CEF-холста (реальное окно SketchUp)
 Вердикт: PASS — страница в окне SketchUp реально отрисовала граф.
@@ -72,8 +75,8 @@
 | Слайдеров диапазонов | 6 |
 | Пунктов палитры | 20 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.717 |
-| Команд через мост | 18 |
+| Масштаб холста | 0.64 |
+| Команд через мост | 21 |
 | JS-ошибок | 0 |
 
 ## Как воспроизвести

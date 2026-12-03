@@ -699,6 +699,66 @@
     ]
   },
   {
+    "type": "gn.math.compare",
+    "label": "Compare (маска)",
+    "category": "Математика",
+    "inputs": [
+      {
+        "name": "a",
+        "type": "field_float",
+        "default": 0.0,
+        "label": "A",
+        "field": false,
+        "required": false
+      },
+      {
+        "name": "b",
+        "type": "field_float",
+        "default": 0.0,
+        "label": "B",
+        "field": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "type": "field_bool",
+        "label": "Маска"
+      }
+    ]
+  },
+  {
+    "type": "gn.math.boolean",
+    "label": "Boolean (маска)",
+    "category": "Математика",
+    "inputs": [
+      {
+        "name": "a",
+        "type": "field_bool",
+        "default": true,
+        "label": "A",
+        "field": false,
+        "required": false
+      },
+      {
+        "name": "b",
+        "type": "field_bool",
+        "default": true,
+        "label": "B",
+        "field": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "type": "field_bool",
+        "label": "Маска"
+      }
+    ]
+  },
+  {
     "type": "gn.geometry.transform",
     "label": "Transform",
     "category": "Геометрия",
@@ -806,6 +866,14 @@
         "required": false
       },
       {
+        "name": "selection",
+        "type": "field_bool",
+        "default": true,
+        "label": "Выбор (маска)",
+        "field": false,
+        "required": false
+      },
+      {
         "name": "max_count",
         "type": "int",
         "default": 0,
@@ -860,6 +928,49 @@
         "name": "geometry",
         "type": "geometry",
         "label": "Меш"
+      }
+    ]
+  },
+  {
+    "type": "gn.geometry.delete",
+    "label": "Delete Geometry (маска)",
+    "category": "Геометрия",
+    "inputs": [
+      {
+        "name": "geometry",
+        "type": "geometry",
+        "default": null,
+        "label": "Геометрия",
+        "field": false,
+        "required": true
+      },
+      {
+        "name": "selection",
+        "type": "field_bool",
+        "default": true,
+        "label": "Выбор (маска)",
+        "field": false,
+        "required": false
+      },
+      {
+        "name": "invert",
+        "type": "bool",
+        "default": false,
+        "label": "Инвертировать",
+        "field": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "geometry",
+        "type": "geometry",
+        "label": "Геометрия"
+      },
+      {
+        "name": "count",
+        "type": "int",
+        "label": "Осталось элементов"
       }
     ]
   },

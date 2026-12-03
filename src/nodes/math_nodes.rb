@@ -240,5 +240,69 @@ module GN
         { 'field' => field }
       end
     end
+
+    # Сравнение двух числовых полей → маска (field_bool). Основа фильтрации:
+    # Delete Geometry и Selection-порты спрашивают маску по элементу.
+    class CompareField < GN::Node
+      register 'gn.math.compare', label: 'Compare (маска)', category: 'Математика'
+
+      input 'a', type: :field_float, default: 0.0, label: 'A'
+      input 'b', type: :field_float, default: 0.0, label: 'B'
+      output 'mask', type: :field_bool, label: 'Маска'
+
+      OPS = %w[greater less greater_equal less_equal equal not_equal].freeze
+
+      def compute(ctx)
+        operation = param('operation', 'greater').to_s
+        raise GraphError, "нода #{@id}: неизвестное сравнение «#{operation}»" unless OPS.include?(operation)
+
+        a = ctx.field('a', 0.0)
+        b = ctx.field('b', 0.0)
+        mask = Field.new(lambda do |context|
+          left  = GN.num(a.sample(context))
+          right = GN.num(b.sample(context))
+          case operation
+          when 'greater'       then left > right
+          when 'less'          then left < right
+          when 'greater_equal' then left >= right
+          when 'less_equal'    then left <= right
+          when 'equal'         then (left - right).abs < 1e-9
+          else                      (left - right).abs >= 1e-9
+          end
+        end)
+        { 'mask' => mask }
+      end
+    end
+
+    # Логика над масками: and/or/not/xor. Позволяет собирать составные
+    # условия из нескольких Compare, не плодя отдельные ноды на каждый случай.
+    class BooleanMask < GN::Node
+      register 'gn.math.boolean', label: 'Boolean (маска)', category: 'Математика'
+
+      input 'a', type: :field_bool, default: true, label: 'A'
+      input 'b', type: :field_bool, default: true, label: 'B'
+      output 'mask', type: :field_bool, label: 'Маска'
+
+      OPS = %w[and or not xor].freeze
+
+      def compute(ctx)
+        operation = param('operation', 'and').to_s
+        raise GraphError, "нода #{@id}: неизвестная логическая операция «#{operation}»" unless OPS.include?(operation)
+
+        a = ctx.field_bool('a', true)
+        b = ctx.field_bool('b', true)
+        mask = Field.new(lambda do |context|
+          left  = GN.truthy?(a.sample(context))
+          right = GN.truthy?(b.sample(context))
+          case operation
+          when 'and' then left && right
+          when 'or'  then left || right
+          when 'not' then !left
+          else            left ^ right
+          end
+        end)
+        { 'mask' => mask }
+      end
+    end
   end
 end

@@ -200,6 +200,92 @@ module GN
             'dirty_branch' => changed }
         end
 
+        check(results, '10c_маска_и_selection') do
+          mask_graph = Graph.new(id: 't-mask', name: 't-mask')
+          mask_graph.add_node('gn.points.grid', id: 'grid',
+                              params: { 'count_x' => 4, 'count_y' => 3, 'dx' => 100.0, 'dy' => 100.0 })
+          mask_graph.add_node('gn.math.index', id: 'idx')
+          mask_graph.add_node('gn.math.compare', id: 'cmp', params: { 'operation' => 'less' })
+          mask_graph.add_node('gn.input.value', id: 'lim', params: { 'number' => 5.0 })
+          mask_graph.add_node('gn.geometry.delete', id: 'del')
+          mask_graph.add_node('gn.output.debug', id: 'dbg')
+          mask_graph.link('idx', 'field', 'cmp', 'a')
+          mask_graph.link('lim', 'float', 'cmp', 'b')
+          mask_graph.link('grid', 'geometry', 'del', 'geometry')
+          mask_graph.link('cmp', 'mask', 'del', 'selection')
+          mask_graph.link('del', 'geometry', 'dbg', 'geometry')
+
+          run = Run.new(mask_graph, model, dry: true)
+          outputs = run.node_outputs(mask_graph.nodes['del'])
+          raise "маска оставила #{outputs['count']} точек вместо 5" unless outputs['count'] == 5
+
+          filtered = outputs['geometry']
+          raise "точек после маски: #{filtered.points.length}" unless filtered.points.length == 5
+          raise "атрибут index не отфильтрован: #{filtered.attributes['index']}" unless filtered.attributes['index'] == [0, 1, 2, 3, 4]
+          raise "атрибут col не отфильтрован: #{filtered.attributes['col']}" unless filtered.attributes['col'] == [0, 1, 2, 3, 0]
+
+          # Selection-порт Instance on Points: экземпляры только на выбранных точках.
+          inst_graph = Graph.new(id: 't-mask-inst', name: 't-mask-inst')
+          inst_graph.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 2, 'count_y' => 2 })
+          inst_graph.add_node('gn.math.index', id: 'idx')
+          inst_graph.add_node('gn.math.compare', id: 'cmp', params: { 'operation' => 'less' })
+          inst_graph.add_node('gn.input.value', id: 'lim', params: { 'number' => 3.0 })
+          inst_graph.add_node('gn.input.component', id: 'comp', params: { 'name' => BRICK })
+          inst_graph.add_node('gn.instances.on_points', id: 'inst')
+          inst_graph.link('idx', 'field', 'cmp', 'a')
+          inst_graph.link('lim', 'float', 'cmp', 'b')
+          inst_graph.link('cmp', 'mask', 'inst', 'selection')
+          inst_graph.link('grid', 'geometry', 'inst', 'points')
+          inst_graph.link('comp', 'component', 'inst', 'instance')
+
+          inst_run = Run.new(inst_graph, model, dry: true)
+          inst_out = inst_run.node_outputs(inst_graph.nodes['inst'])
+          raise "экземпляров по маске: #{inst_out['count']} вместо 3" unless inst_out['count'] == 3
+          raise "геометрия дала #{inst_out['geometry'].instances.length} экземпляров" unless inst_out['geometry'].instances.length == 3
+
+          { 'kept_points' => filtered.points.length, 'masked_instances' => inst_out['count'] }
+        end
+
+        check(results, '10d_группы_подграф') do
+          group = NodeGroup.new(id: 't-group', name: 'Тест группы',
+                                inputs: [{ 'name' => 'count_x', 'type' => :int, 'default' => 3, 'label' => 'Столбцов' }],
+                                outputs: [{ 'name' => 'geometry', 'type' => :geometry, 'label' => 'Точки' }])
+          GroupLibrary.add(group)
+          inner = group.graph
+          inner.add_node('gn.group.input', id: 'group_in', position: [-200, 0])
+          inner.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 3, 'count_y' => 2 }, position: [0, 0])
+          inner.add_node('gn.group.output', id: 'group_out', position: [240, 0])
+          inner.link('group_in', 'count_x', 'grid', 'count_x')
+          inner.link('grid', 'geometry', 'group_out', 'geometry')
+
+          parent = Graph.new(id: 't-group-parent', name: 't-group-parent')
+          parent.add_node('gn.group', id: 'grp', params: { 'group' => 't-group' }, position: [0, 0])
+          parent.add_node('gn.output.debug', id: 'dbg')
+          parent.link('grp', 'geometry', 'dbg', 'geometry')
+
+          run = Run.new(parent, model, dry: true)
+          outputs = run.node_outputs(parent.nodes['grp'])
+          raise "группа вернула #{outputs['geometry'].points.length} точек вместо 6" unless outputs['geometry'].points.length == 6
+
+          round = NodeGroup.from_h(::JSON.parse(::JSON.generate(group.to_h)))
+          raise 'round-trip группы не совпал' unless round.to_h == group.to_h
+
+          inner.nodes['grid'].set_param('count_y', 5)
+          second = Run.new(parent, model, dry: true)
+          second_outputs = second.node_outputs(parent.nodes['grp'])
+          raise "правка подграфа не применилась: #{second_outputs['geometry'].points.length}" unless second_outputs['geometry'].points.length == 15
+
+          group_node = parent.nodes['grp']
+          before_revision = group_node.cache_revision(nil)
+          inner.nodes['grid'].set_param('count_y', 7)
+          after_revision = group_node.cache_revision(nil)
+          raise 'revision группы не меняется при правке подграфа' if before_revision == after_revision
+
+          GroupLibrary.remove('t-group')
+          { 'points' => outputs['geometry'].points.length, 'after_edit' => second_outputs['geometry'].points.length,
+            'revision' => group_node.cache_revision(nil) }
+        end
+
         check(results, '11_цикл_в_графе') do
           cyclic = Graph.new(id: 't-cycle', name: 't-cycle')
           cyclic.add_node('gn.geometry.transform', id: 'tr_a')
@@ -246,9 +332,11 @@ module GN
           # Проверка в одном синхронном блоке: между rebuild и undo пользователь
           # не вставит свою операцию, значит с стека снимается именно наш шаг.
           before = managed_containers(model).map(&:entityID).sort
-          GN::Evaluator.rebuild(graph, model: model)
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise "пересборка упала: #{report.inspect}" unless report['ok']
+
           during = managed_containers(model).map(&:entityID).sort
-          raise 'пересборка не пересоздала контейнер' if during == before
+          raise "пересборка не пересоздала контейнер: #{before.inspect} → #{during.inspect}" if during == before
           raise "контейнеров после пересборки: #{during.length}" if during.length != 1
 
           Sketchup.undo

@@ -43,9 +43,11 @@ module GN
       end
 
       # Удаляет контейнеры, которые GraphNodes создал для этой пары (граф, нода).
+      # Снимаем снимок до удаления: erase! может инвалидировать живой итератор
+      # Entities, из-за чего часть контейнеров осталась бы в модели.
       def erase_previous(model, graph_id, node_id)
         removed = 0
-        model.entities.each do |entity|
+        model.entities.to_a.each do |entity|
           next unless entity.is_a?(Sketchup::Group) || entity.is_a?(Sketchup::ComponentInstance)
           next unless entity.get_attribute(GN::DICT, 'graph_id') == graph_id.to_s
           next unless entity.get_attribute(GN::DICT, 'out_node') == node_id.to_s

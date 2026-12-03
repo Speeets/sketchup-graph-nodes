@@ -35,7 +35,8 @@ module GN
 
           declared = %w[node_types graphs graph state validate set_param add_node remove_node
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
-                        apply preview hide_preview save reload export import clear_output]
+                        apply preview hide_preview save reload export import clear_output
+                        groups create_group remove_group]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -317,6 +318,44 @@ module GN
           { 'quiet_payload' => quiet.keys }
         end
 
+        group_id = nil
+        check(results, '13e_создание_группы') do
+          box = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.input.box',
+                                           'id' => 'box_group', 'x' => -700, 'y' => 260 })
+          raise 'box для группы не добавлен' unless box['ok']
+          linked = api.dispatch('link', { 'graph' => SCRATCH,
+                                          'from' => { 'node' => 'box_group', 'port' => 'geometry' },
+                                          'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'box не подключён к выходу' unless linked['ok']
+
+          created = api.dispatch('create_group', { 'graph' => SCRATCH, 'nodes' => ['box_group'],
+                                                   'name' => 'Тестовая группа' })
+          raise "create_group не прошёл: #{created['message'] || created['error']}" unless created['ok']
+
+          group_id = created['group']['id']
+          raise 'в group node нет ссылки на группу' unless created['graph']['nodes'].any? do |node|
+            node['type'] == 'gn.group' && node['params']['group'] == group_id
+          end
+          raise 'у группы нет выхода geometry' unless created['group']['outputs'].any? { |p| p['name'] == 'out_box_group_geometry' }
+
+          listed = api.dispatch('groups', {})['groups']
+          raise 'группа не появилась в groups' unless listed.any? { |g| g['id'] == group_id }
+
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply через группу не прошёл: #{applied['message'] || applied['error']}" unless applied['ok']
+          container = managed_containers(model, SCRATCH).first
+          raise 'контейнер группы не найден' if container.nil?
+          faces = container.entities.grep(Sketchup::Face).length
+          raise "граней через группу: #{faces}, ожидалось 6" unless faces == 6
+
+          cleared = api.dispatch('clear_output', { 'graph' => SCRATCH })
+          raise 'clear_output после группы не прошёл' unless cleared['ok']
+          raise 'контейнер группы не удалён' if managed_containers(model, SCRATCH).any?
+
+          { 'group' => group_id, 'inputs' => created['group']['inputs'].length,
+            'outputs' => created['group']['outputs'].length, 'faces' => faces }
+        end
+
         check(results, '14_один_шаг_undo_на_apply') do
           api.dispatch('apply', { 'graph' => SCRATCH })
           before = managed_containers(model, SCRATCH).map(&:entityID)
@@ -363,13 +402,22 @@ module GN
           raise 'remove_graph не прошёл' unless removed['ok']
           raise 'вывод графа не удалён' if managed_containers(model, SCRATCH).any?
 
+          if group_id
+            group_removed = api.dispatch('remove_group', { 'group' => group_id })
+            raise "remove_group не прошёл: #{group_removed['message'] || group_removed['error']}" unless group_removed['ok']
+            raise 'группа осталась в библиотеке' if group_removed['groups'].any? { |g| g['id'] == group_id }
+          end
+
           left = api.dispatch('save', {})
           raise 'сохранение хранилища не прошлось' unless left['ok']
           still = GN::Serializer.load(model).map(&:id)
           raise "тестовый граф остался в модели: #{still}" if still.include?(SCRATCH)
+          still_groups = GN::Serializer.load_groups(model).map(&:id)
+          raise "тестовая группа осталась в модели: #{still_groups}" if group_id && still_groups.include?(group_id)
           raise 'корень не вернулся к исходному размеру: %+d' % (root_total(model) - baseline) if root_total(model) > baseline
 
-          { 'root_after' => root_total(model), 'root_before' => baseline, 'graphs_left' => still.length }
+          { 'root_after' => root_total(model), 'root_before' => baseline, 'graphs_left' => still.length,
+            'groups_left' => still_groups.length }
         end
 
         failed = results.reject { |r| r['pass'] }

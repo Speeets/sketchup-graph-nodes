@@ -112,6 +112,19 @@ module GN
       self.class.side_effects?
     end
 
+    # Проблемы конфигурации для UI-валидации (например, не выбрана группа).
+    # Переопределяется нодой; формат — массив строк.
+    def config_problems
+      []
+    end
+
+    # Строка, которая влияет на ключ кэша помимо params и входов. Нужна
+    # ссылкам на внешние определения (Group): правка подграфа должна
+    # инвалидировать кэш ноды. nil — обычная подпись.
+    def cache_revision(_run)
+      nil
+    end
+
     def input_def(name)
       input_defs.find { |d| d['name'] == name.to_s }
     end

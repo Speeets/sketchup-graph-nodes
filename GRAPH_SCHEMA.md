@@ -74,11 +74,13 @@
 | `:geometry` | `GN::Geometry` | дюймы |
 | `:component` | `Sketchup::ComponentDefinition` | — |
 | `:field_float`, `:field_vector` | `GN::Field` | как у базового типа |
+| `:field_bool` | `GN::Field` (`true`/`false` на элемент) — маска | — |
 | `:status` | `String` (отчёт для UI) | — |
 | `:any` | что угодно | — |
 
 Совместимость (`Graph#compatible?`): одинаковый тип; `:any` пропускает всё;
 `int ↔ float`; `float → field_float`; `vector|vector_mm → field_vector`;
+`bool ↔ field_bool` (константа маски оборачивается в `Field.constant`);
 `vector_mm → vector`; `float → vector` (константа по всем осям);
 `geometry → component` (берётся первый экземпляр).
 
@@ -124,3 +126,19 @@
 создаёт граф сразу со связной парой `gn.points.grid → gn.output.group`,
 `duplicate_graph` копирует граф под новым id, `remove_graph` удаляет граф и
 его контейнеры одной операцией Undo.
+
+## Node Groups
+
+Определения групп лежат в том же `AttributeDictionary` под ключом
+`groups_v1` — массив объектов `{id, name, inputs, outputs, graph}`. Внутренний
+`graph` имеет id `group:<id>` и две служебные ноды: `gn.group.input`
+(отдаёт словарь значений интерфейсных входов через `Run#overrides`) и
+`gn.group.output` (собирает значения интерфейсных выходов).
+
+Внешняя нода `gn.group` хранит только `params.group` — ссылку на определение;
+её `input_defs`/`output_defs` динамические, их берёт `GroupLibrary`.
+`cache_revision` ноды — FNV-1a от интерфейса и всего подграфа, поэтому любая
+правка внутри группы меняет подпись и сбрасывает кэш в родительском графе.
+`create_group` строит группу из выделенных нод (внешние связи становятся
+портами `in_<node>_<port>` / `out_<node>_<port>`), `remove_group` удаляет
+определение, только если его ни один граф не использует.

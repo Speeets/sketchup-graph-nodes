@@ -12,7 +12,7 @@ module GN
       # Пишет ui/mock_types.js: дескрипторы типов нод + демо-граф.
       # Используется mock-режимом страницы (открытие редактора в браузере).
       def dump_snapshot(model: Sketchup.active_model)
-        types = GN::Node.registry.values.map(&:descriptor)
+        types = visible_types
         graph = GN::Serializer.load(model).first
         graph ||= GN.demo_graph(model: model)
 
@@ -30,8 +30,17 @@ module GN
 
       # Полный JSON всех типов нод — для документации и проверки схемы портов.
       def dump_types(path = File.join(UI_DIR, 'node_types.json'))
-        ::File.binwrite(path, ::JSON.pretty_generate(GN::Node.registry.values.map(&:descriptor)))
+        types = visible_types
+        ::File.binwrite(path, ::JSON.pretty_generate(types))
         { path: path, bytes: ::File.size(path) }
+      end
+
+      # Служебные ноды подграфа не показываются в палитре и в моках: пользователь
+      # создаёт их только через GroupBuilder.
+      def visible_types
+        GN::Node.registry.values.reject do |klass|
+          %w[gn.group gn.group.input gn.group.output].include?(klass.type_id.to_s)
+        end.map(&:descriptor)
       end
 
       # Быстрая самопроверка моста без окна: прогоняет команды Api по ролям.
