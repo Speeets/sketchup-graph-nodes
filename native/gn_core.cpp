@@ -8,6 +8,39 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+// --- Подписи кэша ----------------------------------------------------------
+// Рекурсивная склейка строк без Ruby-аллокаций на узел. Все строки — в пулах
+// с NUL-разделителями, доступ по int32-смещениям (см. gn_signature ниже).
+static std::string sig_rec(int32_t i, int32_t n, int32_t k,
+                           const char* id_pool, const int32_t* id_off,
+                           const char* base_pool, const int32_t* base_off,
+                           const char* port_pool, const int32_t* port_off,
+                           const int32_t* src_node,
+                           const char* src_pool, const int32_t* src_off,
+                           std::vector<std::string>& sig, std::vector<int8_t>& state) {
+  if (state[i] == 2) return sig[i];
+  if (state[i] == 1) return std::string("cycle:") + (id_pool + id_off[i]);
+  state[i] = 1;
+  std::string s = base_pool + base_off[i];
+  for (int32_t j = 0; j < k; ++j) {
+    const int32_t src = src_node[i * k + j];
+    if (src < 0) continue;
+    s += '|';
+    s += port_pool + port_off[i * k + j];
+    s += "<-";
+    s += sig_rec(src, n, k, id_pool, id_off, base_pool, base_off,
+                 port_pool, port_off, src_node, src_pool, src_off, sig, state);
+    s += '.';
+    s += src_pool + src_off[i * k + j];
+  }
+  state[i] = 2;
+  sig[i] = s;
+  return s;
+}
 
 extern "C" {
 
@@ -131,6 +164,72 @@ void gn_kdtree_nearest(const double* pts, const int32_t* idx, int32_t n,
     if (n > 0) kdtree_search_rec(pts, idx, 0, n, 0, q + j * 3, &best);
     out[j] = best.i;
   }
+}
+
+// --- Топосортировка (Кан) --------------------------------------------------
+// n узлов: y[i] — Y позиции (double), ids[i] — C-строка id; m рёбра from[]/to[]
+// (индексы узлов). Готовая очередь стабильна: (y, strcmp(id)). Петли from==to
+// и кратные рёбра (from,to) считаются один раз — как в исправленном Ruby-эталоне.
+// out[] = порядок индексов; возврат = число отсортированных (< n => есть цикл).
+int32_t gn_toposort(int32_t n, const double* y, const char* const* ids,
+                    int32_t m, const int32_t* from, const int32_t* to, int32_t* out) {
+  std::vector<int32_t> indeg(n, 0);
+  std::vector<std::vector<int32_t>> adj(n);
+  for (int32_t e = 0; e < m; ++e) {
+    if (from[e] == to[e]) continue;
+    bool seen = false;
+    for (int32_t v : adj[from[e]]) { if (v == to[e]) { seen = true; break; } }
+    if (seen) continue;
+    adj[from[e]].push_back(to[e]);
+    indeg[to[e]] += 1;
+  }
+  std::vector<int32_t> ready;
+  for (int32_t i = 0; i < n; ++i) { if (indeg[i] == 0) ready.push_back(i); }
+  auto less = [&](int32_t a, int32_t b) {
+    if (y[a] != y[b]) return y[a] < y[b];
+    return std::strcmp(ids[a], ids[b]) < 0;
+  };
+  std::sort(ready.begin(), ready.end(), less);
+  int32_t done = 0;
+  size_t head = 0;
+  while (head < ready.size()) {
+    const int32_t id = ready[head++];
+    out[done++] = id;
+    for (int32_t nx : adj[id]) {
+      if (--indeg[nx] == 0) {
+        ready.push_back(nx);
+        std::sort(ready.begin() + head, ready.end(), less);
+      }
+    }
+  }
+  return done;
+}
+
+// --- Подписи кэша ----------------------------------------------------------
+// Рекурсивная склейка «graph|id|type|params[|model][|rev]|порт<-источник.выход»;
+// строки в NUL-пулах с доступом по int32-смещениям (sig_rec выше).
+// Возврат = суммарная длина out (подписи через '\0'), -1 если out_cap мал.
+int32_t gn_signature(int32_t n, int32_t k,
+                     const char* id_pool, const int32_t* id_off,
+                     const char* base_pool, const int32_t* base_off,
+                     const char* port_pool, const int32_t* port_off,
+                     const int32_t* src_node,
+                     const char* src_pool, const int32_t* src_off,
+                     char* out, int32_t out_cap) {
+  std::vector<std::string> sig(n);
+  std::vector<int8_t> state(n, 0);
+  for (int32_t i = 0; i < n; ++i) sig_rec(i, n, k, id_pool, id_off, base_pool, base_off,
+                                          port_pool, port_off, src_node, src_pool, src_off,
+                                          sig, state);
+  int32_t written = 0;
+  for (int32_t i = 0; i < n; ++i) {
+    const int32_t len = static_cast<int32_t>(sig[i].size());
+    if (written + len + 1 > out_cap) return -1;
+    std::memcpy(out + written, sig[i].data(), len);
+    out[written + len] = '\0';
+    written += len + 1;
+  }
+  return written;
 }
 
 }  // extern "C"

@@ -378,6 +378,65 @@ module GN
             'mode' => GN::Native.available? ? 'fiddle-c++' : 'pure-ruby fallback' }
         end
 
+        check(results, '10h_native_toposort') do
+          ids = %w[a b c]
+          # Кратные рёбра a→b (разные порты) считаются один раз: без ложного
+          # CycleError, как в исправленном Ruby-эталоне.
+          order = GN::Native.toposort([0.0, 10.0, 5.0], ids, [0, 0, 1], [1, 1, 2])
+          raise "toposort: #{order}" unless order == [0, 1, 2]
+          fb = GN::Native.toposort_ruby([0.0, 10.0, 5.0], ids, [0, 0, 1], [1, 1, 2])
+          raise "toposort fallback: #{fb}" unless fb == order
+
+          # Стабильность: по y возраст., затем по id (strcmp).
+          stable = GN::Native.toposort([5.0, 5.0, -1.0], %w[z a m], [], [])
+          raise "стабильность: #{stable}" unless stable == [2, 1, 0] # m(-1), a(5,'a'), z(5,'z')
+
+          # Цикл: частичный порядок (< n) — Graph поднимает CycleError как раньше.
+          cyc = GN::Native.toposort([0.0, 0.0], %w[a b], [0, 1], [1, 0])
+          raise 'цикл не обнаружен' unless cyc.length < 2
+
+          # Граф уровня Api: value→on_points по двум портам (кратное ребро).
+          graph = Graph.new(id: 't-order', name: 't-order')
+          graph.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 2, 'count_y' => 2 })
+          graph.add_node('gn.input.value', id: 'val', params: { 'number' => 2.0 })
+          graph.add_node('gn.instances.on_points', id: 'ins')
+          graph.add_node('gn.output.group', id: 'out')
+          graph.link('grid', 'geometry', 'ins', 'points')
+          graph.link('val', 'float', 'ins', 'scale')
+          graph.link('val', 'vector', 'ins', 'translation')
+          graph.link('ins', 'geometry', 'out', 'geometry')
+          raise "graph.order: #{graph.order}" unless graph.order == %w[grid val ins out]
+
+          { 'edges' => 4, 'mode' => GN::Native.available? ? 'fiddle-c++' : 'pure-ruby fallback' }
+        end
+
+        check(results, '10i_native_signature') do
+          graph = Graph.new(id: 'sig', name: 'sig')
+          graph.add_node('gn.input.value', id: 'v', params: { 'number' => 1.5, 'vector' => [1, 2, 3] })
+          graph.add_node('gn.input.component', id: 'c', params: { 'name' => 'кирпич a' })
+          graph.add_node('gn.instances.on_points', id: 'i')
+          graph.add_node('gn.output.group', id: 'o', params: { 'name' => 'GN Out' })
+          graph.link('v', 'float', 'i', 'scale')
+          graph.link('c', 'component', 'i', 'instance')
+          graph.link('i', 'geometry', 'o', 'geometry')
+
+          run  = Run.new(graph, model, dry: true)
+          sigs = run.signatures
+          raise "v: #{sigs['v']}" unless sigs['v'] == 'sig|v|gn.input.value|number=1.5,vector=[1, 2, 3]'
+          raise "c: #{sigs['c']}" unless sigs['c'].start_with?('sig|c|gn.input.component|name="кирпич a"|model=')
+          expected_i = "sig|i|gn.instances.on_points||instance<-#{sigs['c']}.component|scale<-#{sigs['v']}.float"
+          raise "i: #{sigs['i']}" unless sigs['i'] == expected_i
+          expected_o = "sig|o|gn.output.group|name=\"GN Out\"|geometry<-#{sigs['i']}.geometry"
+          raise "o: #{sigs['o']}" unless sigs['o'] == expected_o
+
+          ids, bases, ports, src = run.signature_inputs
+          if GN::Native.available?
+            ruby = GN::Native.signature_ruby(ids, bases, ports, src)
+            raise 'signature fallback разошёлся' unless ruby == sigs.values
+          end
+          { 'nodes' => ids.length, 'mode' => GN::Native.available? ? 'fiddle-c++' : 'pure-ruby fallback' }
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.

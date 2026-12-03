@@ -1,15 +1,15 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-03 19:02
+- Дата: 2026-12-03 19:34
 - SketchUp 26.2.243 / Ruby 3.2.2
 - Модель: gn_session_recovery.skp
 - Типов нод: 29
 - Команд интерфейса: 30
-- Итог: ALL PASS (49/49)
+- Итог: ALL PASS (51/51)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
-Итог: ALL PASS (24/24)
+Итог: ALL PASS (26/26)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
@@ -28,13 +28,15 @@
 | 10d_группы_подграф | PASS | {"points":6,"after_edit":15,"revision":"68fee629"} |
 | 10e_native_core | PASS | {"available":true,"dll":true,"noise_delta":0.0,"kept":46,"mode":"fiddle-c++"} |
 | 10g_native_kdtree | PASS | {"queries":16,"points":64,"mode":"fiddle-c++"} |
+| 10h_native_toposort | PASS | {"edges":4,"mode":"fiddle-c++"} |
+| 10i_native_signature | PASS | {"nodes":4,"mode":"fiddle-c++"} |
 | 10f_примитивы_мебели | PASS | {"cyl_points":26,"join_faces":20,"bbox_mm":[[0.0,-25.0,0.0],[300.0,300.0,470.0]],"mixed_rejected":true} |
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
 | 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":197891,"container_after_rebuild":197891,"restored_by_undo":197891} |
+| 14_undo_откатывает_всё | PASS | {"container_before":219489,"container_after_rebuild":219489,"restored_by_undo":219489} |
 | 15_overlay_предпросмотр | PASS | {"shown":26,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.085,"cleaned":1} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.084,"cleaned":1} |
 | 17_финальное_демо_в_модели | PASS | {"instances":0,"containers":[]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
@@ -82,7 +84,7 @@
 | Слайдеров диапазонов | 6 |
 | Пунктов палитры | 27 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.814 |
+| Масштаб холста | 0.733 |
 | Команд через мост | 50 |
 | JS-ошибок | 0 |
 

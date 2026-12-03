@@ -99,40 +99,27 @@ module GN
     end
 
     def compute_order
-      indegree   = {}
-      adjacency  = Hash.new { |h, k| h[k] = [] }
-      @nodes.each_key { |id| indegree[id] = 0 }
-
+      ids  = @nodes.keys
+      idx  = {}
+      ids.each_with_index { |id, i| idx[id] = i }
+      y    = ids.map { |id| @nodes[id].position.to_a[1] || 0 }
+      from = []
+      to   = []
       @links.each do |link|
-        from = link['from']['node']
-        to   = link['to']['node']
-        next if from == to
+        f = idx[link['from']['node']]
+        t = idx[link['to']['node']]
+        next if f.nil? || t.nil?
 
-        adjacency[from] << to
-        indegree[to] += 1
+        from << f
+        to   << t
       end
 
-      # Стабильный порядок: по позиции ноды, затем по id — перестроение предсказуемо.
-      ready = @nodes.keys.sort_by { |id| node = @nodes[id]; [node.position.to_a[1] || 0, id] }
-      ready = ready.select { |id| indegree[id].zero? }
-      sorted = []
-      until ready.empty?
-        id = ready.shift
-        sorted << id
-        adjacency[id].uniq.each do |next_id|
-          indegree[next_id] -= 1
-          next unless indegree[next_id].zero?
-
-          ready << next_id
-          ready.sort_by! { |x| node = @nodes[x]; [node.position.to_a[1] || 0, x] }
-        end
+      order = GN::Native.toposort(y, ids, from, to)
+      if order.length != ids.length
+        raise CycleError, "в графе есть цикл: #{cycle_path((ids - ids.values_at(*order)).first)}"
       end
 
-      if sorted.length != @nodes.length
-        raise CycleError, "в графе есть цикл: #{cycle_path((@nodes.keys - sorted).first)}"
-      end
-
-      sorted
+      order.map { |i| ids[i] }
     end
 
     # Возвращает читаемый путь цикла: DFS с раскраской (open/done).
@@ -411,6 +398,13 @@ module GN
       @rands[key] = GN.hashed_rand(key)
     end
 
+    # Все подписи узлов графа id → подпись (ключ кэша EvalCache); батч
+    # считается один раз на прогон (native C++ или Ruby-фолбэк).
+    def signatures
+      load_signatures
+      @signatures
+    end
+
     private
 
     def cacheable?(node)
@@ -423,28 +417,51 @@ module GN
       cached = @signatures[node.id]
       return cached if cached
 
-      @signature_stack ||= {}
-      return "cycle:#{node.id}" if @signature_stack[node.id]
+      load_signatures
+      @signatures[node.id]
+    end
 
-      @signature_stack[node.id] = true
-      begin
-        parts = [@graph.id.to_s, node.id, node.class.type_id]
-        parts << node.params.map { |key, value| "#{key}=#{value.inspect}" }.sort.join(',')
+    # Префикс «graph|id|type|params[|model][|rev]» собирается на Ruby
+    # (inspect params — Ruby-семантика), рекурсивная склейка
+    # «порт<-источник.выход» — в GN::Native.signature (C++ или фолбэк).
+    # Публично: тесты сверяют native и Ruby-фолбэк на одних входах.
+    public
+
+    def signature_inputs
+      ids = @graph.nodes.keys
+      idx = {}
+      ids.each_with_index { |id, i| idx[id] = i }
+      k = ids.map { |id| @graph.nodes[id].input_defs.length }.max.to_i
+      bases = ids.map do |id|
+        node  = @graph.nodes[id]
+        parts = [@graph.id.to_s, id, node.class.type_id,
+                 node.params.map { |key, value| "#{key}=#{value.inspect}" }.sort.join(',')]
         parts << "model=#{model_token}" if node.model_dependent?
         revision = node.cache_revision(self)
         parts << "rev=#{revision}" unless revision.nil?
-        node.input_defs.each do |port|
-          link = @graph.input_link(node.id, port['name'])
-          next if link.nil?
-
-          source = @graph.nodes[link['from']['node']]
-          upstream = source ? signature_for(source) : 'missing'
-          parts << "#{port['name']}<-" + upstream + ".#{link['from']['port']}"
-        end
-        @signatures[node.id] = parts.join('|')
-      ensure
-        @signature_stack.delete(node.id)
+        parts.join('|')
       end
+      ports = []
+      src   = []
+      ids.each do |id|
+        node = @graph.nodes[id]
+        node.input_defs.each do |port|
+          ports << port['name']
+          link = @graph.input_link(id, port['name'])
+          src << (link.nil? ? nil : [idx.fetch(link['from']['node']), link['from']['port']])
+        end
+        (k - node.input_defs.length).times { ports << ''; src << nil }
+      end
+      [ids, bases, ports, src]
+    end
+
+    def load_signatures
+      return @signatures unless @signatures.empty?
+
+      ids, bases, ports, src = signature_inputs
+      sigs = GN::Native.signature(ids, bases, ports, src)
+      ids.each_with_index { |id, i| @signatures[id] = sigs[i] }
+      @signatures
     end
 
     # Отпечаток модели для нод, читающих её состояние. Дешёвый и без побочных

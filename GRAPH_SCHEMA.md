@@ -187,7 +187,7 @@ valid}` без импорта; кривой JSON помечается `valid: fa
 `native/gn_core.cpp` — компактное `extern "C"` ядро без зависимостей от
 SketchUp API: `gn_fnv1a`, `gn_value_noise` (одиночный и пакетный
 `gn_value_noise_batch`), `gn_mask_filter`, `gn_kdtree_build` /
-`gn_kdtree_nearest`. Сборка — `native/build.ps1`
+`gn_kdtree_nearest`, `gn_toposort`, `gn_signature`. Сборка — `native/build.ps1`
 (MSVC x64 через Visual Studio Build Tools, без сторонних гемов); артефакты
 `*.dll/*.lib/*.obj` в `.gitignore`.
 
@@ -213,3 +213,16 @@ SketchUp API: `gn_fnv1a`, `gn_value_noise` (одиночный и пакетны
 отдаёт домен ближайших точек с атрибутом `index` и полем `distance` (мм);
 выходная геометрия повторяет размер домена запроса. Тест `10g_native_kdtree`
 сверяет native, фолбэк и перебор `O(n·m)` на дублях и ties.
+
+## Топосорт и подписи кэша в native
+
+`Graph#order` строится `gn_toposort` (Кан со стабильной очередью по
+`(position.y, id)`; петли и кратные рёбра `from,to` считаются один раз —
+для графов, где один источник связан с двумя портами одной ноды, раньше
+возникал ложный `CycleError`). `Run#signatures` считает все подписи
+за один вызов `gn_signature`: префикс `graph|id|type|params[|model][|rev]`
+собирается на Ruby (`value.inspect` — Ruby-семантика), рекурсивная
+склейка `|порт<-подпись_источника.выход` с маркером `cycle:id` — в C++
+через NUL-пулы строк и int32-смещения. Ключи `EvalCache` не изменились;
+тесты `10h_native_toposort` / `10i_native_signature` сверяют native,
+`toposort_ruby` / `signature_ruby` и точные ожидаемые строки.
