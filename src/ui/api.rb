@@ -12,7 +12,7 @@ module GN
     module Api
       MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node
                     new_graph duplicate_graph remove_graph
-                    create_group remove_group update_group].freeze
+                    create_group remove_group update_group import_group].freeze
 
       # Единственный список команд, которые мост пропускает к Api. Всё, чего
       # здесь нет, возвращается как ошибка, а не как NoMethodError.
@@ -21,7 +21,8 @@ module GN
                     rename_graph new_graph duplicate_graph remove_graph
                     apply preview hide_preview save reload
                     export import clear_output
-                    groups create_group remove_group update_group].freeze
+                    groups create_group remove_group update_group
+                    export_group import_group].freeze
 
       class << self
         def dispatch(command, payload)
@@ -267,6 +268,32 @@ module GN
             'note' => "группа #{group.id} обновлена" }
         end
 
+        # Пакет группы: одно определение в JSON — для переиспользования
+        # между моделями и обменом раскладками/фасадами.
+        def export_group(payload)
+          group = GN::GroupLibrary.find(payload['group'])
+          return fail(unknown: "группа не найдена: #{payload['group']}") if group.nil?
+
+          path = payload['path'].to_s
+          return fail(message: 'не указан путь для экспорта') if path.empty?
+
+          GN::Serializer.save_group_file(path, group)
+          { 'ok' => true, 'path' => path, 'note' => "группа #{group.id} сохранена в #{path}" }
+        end
+
+        # Импорт пакета: id конфликтующей группы получает суффикс -1, -2...,
+        # id внутреннего графа синхронизируется (group:<id>).
+        def import_group(payload)
+          path = payload['path'].to_s
+          return fail(message: 'не указан файл') if path.empty? || !File.exist?(path)
+
+          imported = GN::Serializer.load_group_files(path).map { |group| adopt_group(group) }
+          persist
+          { 'ok' => true, 'imported' => imported.map(&:summary),
+            'groups' => GN::GroupLibrary.all.map(&:summary),
+            'note' => "импортировано групп: #{imported.length}" }
+        end
+
         # --- выполнение ---------------------------------------------------
 
         def apply(payload)
@@ -275,8 +302,12 @@ module GN
           return fail(message: 'подграф группы применяет родительский граф — нажмите Применить в нём') if target.id.to_s.start_with?('group:')
 
           target.validate!
+          # Persist ДО пересборки: в 26.2 записи AttributeDictionary вне
+          # start_operation создают собственные шаги Undo. Если сохранять после
+          # commit, «один шаг Undo» снимет persist, а не контейнер. Граф уже
+          # прошёл validate!, так что в модель не уходит невалидное состояние.
+          persist
           report = GN::Evaluator.rebuild(target, cache: cache_for(target))
-          persist if report['ok']
           { 'ok' => !!report['ok'], 'report' => report, 'text' => GN::Evaluator.format_report(report),
             'graph' => target.to_h, 'state' => state_payload }
         end
@@ -381,6 +412,22 @@ module GN
         # уже стоит, поэтому хранилище не перезатрётся.
         def ensure_groups
           GN::GroupLibrary.ensure_loaded(Sketchup.active_model)
+        end
+
+        # Вписывает импортированное определение в библиотеку: при конфликте id
+        # подбирает свободный суффикс и правяет id внутреннего графа.
+        def adopt_group(group)
+          base = group.id.to_s
+          id   = base
+          index = 1
+          while GN::GroupLibrary.find(id)
+            id = "#{base}-#{index}"
+            index += 1
+          end
+          group.id = id
+          group.graph.id = "group:#{id}"
+          GN::GroupLibrary.add(group)
+          group
         end
 
         # Персистентный кэш вычислений на граф: переносим его между preview и

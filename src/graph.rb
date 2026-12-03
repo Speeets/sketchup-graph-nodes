@@ -642,7 +642,7 @@ module GN
     end
 
     def log(message)
-      @run.model.active_view.status_text = "GraphNodes: #{message}" if defined?(UI)
+      GN.set_status(message) if defined?(UI)
       message
     end
 

@@ -36,7 +36,7 @@ module GN
           declared = %w[node_types graphs graph state validate set_param add_node remove_node
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
                         apply preview hide_preview save reload export import clear_output
-                        groups create_group remove_group update_group]
+                        groups create_group remove_group update_group export_group import_group]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -319,6 +319,7 @@ module GN
         end
 
         group_id = nil
+        grp_node = nil
         check(results, '13e_создание_группы') do
           box = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.input.box',
                                            'id' => 'box_group', 'x' => -700, 'y' => 260 })
@@ -333,9 +334,10 @@ module GN
           raise "create_group не прошёл: #{created['message'] || created['error']}" unless created['ok']
 
           group_id = created['group']['id']
-          raise 'в group node нет ссылки на группу' unless created['graph']['nodes'].any? do |node|
+          grp_node = created['graph']['nodes'].find do |node|
             node['type'] == 'gn.group' && node['params']['group'] == group_id
           end
+          raise 'в group node нет ссылки на группу' if grp_node.nil?
           raise 'у группы нет выхода geometry' unless created['group']['outputs'].any? { |p| p['name'] == 'out_box_group_geometry' }
 
           listed = api.dispatch('groups', {})['groups']
@@ -406,6 +408,56 @@ module GN
             'label' => label, 'width_mm' => dx_mm.round(1), 'guards' => 5 }
         end
 
+        imported_id = nil
+        check(results, '13g_пакет_группы') do
+          path = File.join(ENV['TEMP'] || Dir.tmpdir, "gn_group_package_#{group_id}.json")
+
+          exported = api.dispatch('export_group', { 'group' => group_id, 'path' => path })
+          raise "export_group не прошёл: #{exported['message'] || exported['error']}" unless exported['ok']
+          raise 'файл пакета не записан' unless File.exist?(path)
+
+          imported = api.dispatch('import_group', { 'path' => path })
+          raise "import_group не прошёл: #{imported['message'] || imported['error']}" unless imported['ok']
+          imported_id = imported['imported'].first['id']
+          raise "ожидан суффикс -1: #{imported_id}" unless imported_id == "#{group_id}-1"
+
+          src = api.dispatch('groups', {})['groups'].find { |g| g['id'] == group_id }
+          dst = imported['imported'].first
+          raise 'интерфейс пакета не совпал' unless dst['inputs'] == src['inputs'] && dst['outputs'] == src['outputs']
+          raise 'подпись порта потерялась' unless dst['outputs'].first['label'] == 'Габарит'
+
+          inner = api.dispatch('graph', { 'graph' => "group:#{imported_id}" })
+          raise 'подграф импортированной группы не открыт' unless inner['ok']
+          raise "graph.id не синхронизирован: #{inner['graph']['id']}" unless inner['graph']['id'] == "group:#{imported_id}"
+
+          # Импортированная группа рабочая: вторая Group-нода считает её подграф.
+          usage = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.group',
+                                             'id' => 'grp_copy', 'x' => -700, 'y' => 480,
+                                             'params' => { 'group' => imported_id } })
+          raise 'Group-нода для пакета не добавлена' unless usage['ok']
+          linked = api.dispatch('link', { 'graph' => SCRATCH,
+                                          'from' => { 'node' => 'grp_copy', 'port' => dst['outputs'].first['name'] },
+                                          'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'пакет не подключён к выходу' unless linked['ok']
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply через пакет: #{applied['message'] || applied['error']}" unless applied['ok']
+          faces = managed_containers(model, SCRATCH).first.entities.grep(Sketchup::Face).length
+          raise "граней через пакет: #{faces}" unless faces == 6
+
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => 'grp_copy' })
+          # Возвращаем выход на исходную Group-ноду: remove_node снял бы
+          # единственную связь out.geometry и следующий apply не прошёл бы.
+          api.dispatch('unlink', { 'graph' => SCRATCH, 'node' => 'out', 'port' => 'geometry' })
+          restored_link = api.dispatch('link', { 'graph' => SCRATCH,
+                                                 'from' => { 'node' => grp_node['id'], 'port' => dst['outputs'].first['name'] },
+                                                 'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'связь с исходной группой не восстановлена' unless restored_link['ok']
+          cleared = api.dispatch('clear_output', { 'graph' => SCRATCH })
+          raise 'clear_output после пакета не прошёл' unless cleared['ok']
+          File.unlink(path) if File.exist?(path)
+          { 'path_written' => true, 'new_id' => imported_id, 'faces' => faces }
+        end
+
         check(results, '14_один_шаг_undo_на_apply') do
           api.dispatch('apply', { 'graph' => SCRATCH })
           before = managed_containers(model, SCRATCH).map(&:entityID)
@@ -456,6 +508,11 @@ module GN
             group_removed = api.dispatch('remove_group', { 'group' => group_id })
             raise "remove_group не прошёл: #{group_removed['message'] || group_removed['error']}" unless group_removed['ok']
             raise 'группа осталась в библиотеке' if group_removed['groups'].any? { |g| g['id'] == group_id }
+          end
+          if imported_id
+            second = api.dispatch('remove_group', { 'group' => imported_id })
+            raise "remove_group пакета не прошёл: #{second['message'] || second['error']}" unless second['ok']
+            raise 'пакет остался в библиотеке' if second['groups'].any? { |g| g['id'] == imported_id }
           end
 
           left = api.dispatch('save', {})

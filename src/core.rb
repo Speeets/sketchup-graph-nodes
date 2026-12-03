@@ -239,9 +239,23 @@ module GN
     end
 
     # Сообщение в строку состояния SketchUp (не окно, не прерывает работу).
+    # В 26.2 у Sketchup::View нет status_text= — используем Sketchup.status_text=
+    # с запасными вариантами, чтобы код работал на любых сборках.
+    def set_status(message)
+      if Sketchup.respond_to?(:status_text=)
+        Sketchup.status_text = "GraphNodes: #{message}"
+      else
+        model = Sketchup.active_model
+        view  = model && model.active_view
+        view.status_text = "GraphNodes: #{message}" if view.respond_to?(:status_text=)
+      end
+    rescue StandardError
+      nil
+    end
+
+    # Сообщение в строку состояния SketchUp (не окно, не прерывает работу).
     def log(message)
-      model = Sketchup.active_model
-      model.active_view.status_text = "GraphNodes: #{message}" if model && model.active_view
+      set_status(message)
       message
     rescue StandardError
       message

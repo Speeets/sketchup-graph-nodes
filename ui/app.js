@@ -747,6 +747,18 @@
     var path = el('path-input').value || 'D:/test/gn_nodes/examples/scatter_grid.json';
     call('import', { path: path });
   });
+  el('btn-export-group').addEventListener('click', function () {
+    if (!state.active || state.active.indexOf('group:') !== 0) {
+      toast('Откройте группу двойным кликом по Group-ноде — тогда «группа → файл» сохранит её пакет', 'err');
+      return;
+    }
+    var path = el('path-input').value || 'D:/test/gn_nodes/examples/group_package.json';
+    call('export_group', { group: state.active.slice(6), path: path });
+  });
+  el('btn-import-group').addEventListener('click', function () {
+    var path = el('path-input').value || 'D:/test/gn_nodes/examples/group_package.json';
+    call('import_group', { path: path });
+  });
 
   /* ---------------- запуск ---------------- */
 

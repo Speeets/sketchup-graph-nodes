@@ -33,7 +33,7 @@ module GN
         data = ::JSON.parse(raw.to_s)
         data.map { |h| Graph.from_h(h) }
       rescue StandardError => e
-        model.active_view.status_text = "GraphNodes: граф не прочитан — #{e.message}"
+        GN.set_status("граф не прочитан — #{e.message}")
         []
       end
 
@@ -53,7 +53,7 @@ module GN
 
         ::JSON.parse(raw.to_s).map { |h| NodeGroup.from_h(h) }
       rescue StandardError => e
-        model.active_view.status_text = "GraphNodes: группы не прочитаны — #{e.message}"
+        GN.set_status("группы не прочитаны — #{e.message}")
         []
       end
 
@@ -117,6 +117,21 @@ module GN
         else
           [[], []]
         end
+      end
+
+      # --- пакеты групп: одно определение в файл и обратно ---------------
+
+      def save_group_file(path, group)
+        bundle = { 'schema' => GN::SCHEMA, 'groups' => [group.to_h] }
+        File.binwrite(path, ::JSON.pretty_generate(bundle))
+        path
+      end
+
+      # Файл: бандл {schema, groups:[...]} или одиночное определение {id,...}.
+      def load_group_files(path)
+        data = ::JSON.parse(File.binread(path))
+        list = data.is_a?(Hash) && data.key?('groups') ? Array(data['groups']) : [data]
+        list.map { |h| NodeGroup.from_h(h) }
       end
 
       # --- поиск графа, которому принадлежит выходной контейнер ----------

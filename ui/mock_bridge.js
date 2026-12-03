@@ -204,6 +204,12 @@
         });
         return { ok: true, group: upd, groups: db.groups, note: 'группа обновлена (mock)' };
       }
+      if (cmd === 'export_group') {
+        return { ok: true, path: args.path || 'group_package.json', note: 'группа экспортирована (mock)' };
+      }
+      if (cmd === 'import_group') {
+        return { ok: true, imported: [], groups: db.groups, note: 'импорт групп — mock' };
+      }
       if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'save' ||
           cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {
         return listPayload({ text: cmd + ' — mock (Ruby недоступен)' });
