@@ -31,7 +31,9 @@ module GN
 
     # Компонент по имени => порт :component для Instance on Points.
     class ComponentInfo < GN::Node
-      register 'gn.input.component', label: 'Component (по имени)', category: 'Вход', model_dependent: true
+      register 'gn.input.component', label: 'Component (по имени)', category: 'Вход', model_dependent: true,
+        aliases: ['модель', 'кирпич', 'объект'],
+        description: 'Компонент из модели по имени — источник экземпляров.'
 
       input 'name', type: :string, default: '', label: 'Имя компонента'
       output 'component', type: :component, label: 'Компонент'
@@ -45,7 +47,9 @@ module GN
 
     # Параметрический параллелепипед. Грани с внешней навигацией (CCW снаружи).
     class BoxPrimitive < GN::Node
-      register 'gn.input.box', label: 'Box', category: 'Вход'
+      register 'gn.input.box', label: 'Box', category: 'Вход',
+        aliases: ['кирпич', 'брус', 'панель', 'щит', 'куб'],
+        description: 'Прямоугольный бокс — базовый примитив мебели (сиденье, царга, ножка).'
 
       input 'size_x', type: :length_mm, default: 100.0, label: 'Длина X, мм', min: 1, max: 5000, step: 1
       input 'size_y', type: :length_mm, default: 100.0, label: 'Ширина Y, мм', min: 1, max: 5000, step: 1

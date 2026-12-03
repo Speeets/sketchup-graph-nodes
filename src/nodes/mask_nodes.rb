@@ -7,7 +7,9 @@
 module GN
   module Nodes
     class DeleteGeometry < GN::Node
-      register 'gn.geometry.delete', label: 'Delete Geometry (маска)', category: 'Геометрия'
+      register 'gn.geometry.delete', label: 'Delete Geometry (маска)', category: 'Геометрия',
+        aliases: ['удалить', 'обрезка', 'отсечь'],
+        description: 'Удаляет элементы домена по булевой маске.'
 
       input 'geometry', type: :geometry, required: true, label: 'Геометрия'
       input 'selection', type: :field_bool, default: true, label: 'Выбор (маска)'

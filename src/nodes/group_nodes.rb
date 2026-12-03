@@ -6,7 +6,9 @@
 module GN
   module Nodes
     class GroupNode < GN::Node
-      register 'gn.group', label: 'Group (подграф)', category: 'Группы'
+      register 'gn.group', label: 'Group (подграф)', category: 'Группы',
+        aliases: ['нода группы', 'подграф', 'пресет', 'пакет'],
+        description: 'Переиспользуемая группа нод с интерфейсом входов/выходов.'
 
       def group
         @group ||= GN::GroupLibrary.find(param('group'))

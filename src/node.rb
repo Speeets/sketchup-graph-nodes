@@ -16,12 +16,17 @@ module GN
       # добавляется «отпечаток» модели.
       # side_effects — compute пишет в модель (Group Output): такие ноды никогда
       # не переиспользуются из кэша, иначе запись была бы пропущена.
-      def register(type_id, label: nil, category: 'Общее', model_dependent: false, side_effects: false)
+      # aliases/description — подсказки палитры в духе ComfyUI: синонимы для
+      # поиска и tooltip-описание ноды.
+      def register(type_id, label: nil, category: 'Общее', model_dependent: false, side_effects: false,
+                   aliases: [], description: nil)
         @type_id  = type_id.to_s
         @label    = label || @type_id
         @category = category
         @model_dependent = model_dependent
         @side_effects    = side_effects
+        @aliases    = Array(aliases).map(&:to_s)
+        @description = description
         @inputs   = superclass.respond_to?(:port_defs) ? superclass.port_defs(:input).dup : []
         @outputs  = superclass.respond_to?(:port_defs) ? superclass.port_defs(:output).dup : []
         Node.registry[@type_id] = self
@@ -29,6 +34,14 @@ module GN
       end
 
       attr_reader :type_id, :label, :category
+
+      def aliases
+        @aliases || []
+      end
+
+      def description
+        @description
+      end
 
       def model_dependent?
         !!@model_dependent
@@ -44,8 +57,9 @@ module GN
       # min/max/step — необязательный диапазон для числовых портов: редактор
       # рисует по нему слайдер, а живой предпросмотр пересобирает граф на
       # движении (см. ui/app.js). Без min/max остаётся обычное поле ввода.
+      # advanced — редкий параметр: UI прячет его в секцию «доп.» (ComfyUI).
       def input(name, type:, default: nil, label: nil, field: false, required: false,
-                min: nil, max: nil, step: nil)
+                min: nil, max: nil, step: nil, advanced: false)
         descriptor = {
           'name'     => name.to_s,
           'type'     => type.to_sym,
@@ -57,6 +71,7 @@ module GN
         descriptor['min']  = min  unless min.nil?
         descriptor['max']  = max  unless max.nil?
         descriptor['step'] = step unless step.nil?
+        descriptor['advanced'] = true if advanced
         @inputs << descriptor
       end
 
@@ -77,13 +92,16 @@ module GN
       end
 
       def descriptor
-        {
+        d = {
           'type'     => @type_id,
           'label'    => @label,
           'category' => @category,
           'inputs'   => @inputs,
           'outputs'  => @outputs
         }
+        d['aliases']    = @aliases    unless @aliases.empty?
+        d['description'] = @description if @description
+        d
       end
     end
 

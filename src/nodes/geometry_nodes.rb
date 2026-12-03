@@ -9,7 +9,9 @@ module GN
     # Цилиндр/призма: n сегментов, нижняя и верхняя крышки — полигоны,
     # боковина — квады. Тот же порядок обхода граней, что у Box.
     class Cylinder < GN::Node
-      register 'gn.primitives.cylinder', label: 'Cylinder', category: 'Вход'
+      register 'gn.primitives.cylinder', label: 'Cylinder', category: 'Вход',
+        aliases: ['цилиндр', 'круглая ножка', 'труба', 'столб'],
+        description: 'Цилиндр с n сегментами и крышками — круглые ножки, ручки, опоры.'
 
       input 'radius',   type: :length_mm, default: 25.0,  label: 'Радиус, мм', min: 1, max: 5000, step: 1
       input 'height',   type: :length_mm, default: 100.0, label: 'Высота, мм', min: 1, max: 5000, step: 1
@@ -51,7 +53,9 @@ module GN
     # Индексы второй сдвигаются на число точек первой; атрибуты выравниваются
     # по общему домену. Смешивать точки и экземпляры нельзя — разный домен.
     class Join < GN::Node
-      register 'gn.geometry.join', label: 'Join (склейка)', category: 'Геометрия'
+      register 'gn.geometry.join', label: 'Join (склейка)', category: 'Геометрия',
+        aliases: ['объединить', 'склеить', 'merge', 'сборка'],
+        description: 'Объединяет две геометрии в одну: детали мебели в один контейнер.'
 
       input 'a', type: :geometry, required: true, label: 'Геометрия A'
       input 'b', type: :geometry, required: true, label: 'Геометрия B'

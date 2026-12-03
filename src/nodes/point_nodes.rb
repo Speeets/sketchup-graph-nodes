@@ -50,7 +50,9 @@ module GN
 
     # Сетка точек в плане. Атрибуты: index, row, col, uv.
     class GridPoints < GN::Node
-      register 'gn.points.grid', label: 'Grid Points', category: 'Точки'
+      register 'gn.points.grid', label: 'Grid Points', category: 'Точки',
+        aliases: ['сетка', 'решётка', 'массив точек'],
+        description: 'Прямоугольная сетка точек с шагом в мм.'
 
       input 'count_x', type: :int, default: 5, label: 'Столбцов X', min: 1, max: 50, step: 1
       input 'count_y', type: :int, default: 3, label: 'Строк Y', min: 1, max: 50, step: 1

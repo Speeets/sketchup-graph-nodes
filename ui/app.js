@@ -128,7 +128,7 @@
     crumbs: {}, catalog: null,
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null,
-    sel: {}, marquee: null
+    sel: {}, marquee: null, collapsed: {}, advanced: {}, minimap: null
   };
 
   function el(id) { return document.getElementById(id); }
@@ -243,27 +243,33 @@
     el('links').innerHTML = '';
     if (!g) { return; }
 
-    g.nodes.forEach(function (node) { renderNode(g, node, nodesLayer); });
+    g.nodes.forEach(function (node, index) { renderNode(g, node, nodesLayer, index); });
     g.links.forEach(function (link) { renderLink(link); });
     renderGhost();
+    renderMinimap(g);
   }
 
   function portLayout(node) {
     var t = typeOf(node.type, node);
     var inputs = t.inputs || [];
     var outputs = t.outputs || [];
-    var rows = inputs.length + outputs.length;
+    var showAdv = !!state.advanced[node.id];
+    var visible = outputs.length;
+    inputs.forEach(function (port) { if (showAdv || !port.advanced) { visible += 1; } });
+    var collapsed = !!state.collapsed[node.id];
     return {
       inputs: inputs, outputs: outputs,
-      height: HEAD_H + rows * PORT_H + PAD_BOTTOM
+      height: collapsed ? HEAD_H + PAD_BOTTOM : HEAD_H + visible * PORT_H + PAD_BOTTOM
     };
   }
 
-  function renderNode(g, node, layer) {
+  function renderNode(g, node, layer, index) {
     var t = typeOf(node.type, node);
     var layout = portLayout(node);
     var box = document.createElement('div');
-    box.className = 'node' + (state.sel[node.id] ? ' selected' : '');
+    box.className = 'node' + (state.sel[node.id] ? ' selected' : '') +
+      (state.collapsed[node.id] ? ' collapsed' : '') +
+      (state.advanced[node.id] ? ' show-adv' : '');
     box.dataset.node = node.id;
     box.style.left = (node.position[0] * state.view.k + state.view.x) + 'px';
     box.style.top = (node.position[1] * state.view.k + state.view.y) + 'px';
@@ -274,11 +280,33 @@
 
     var head = document.createElement('div');
     head.className = 'node-head';
-    head.innerHTML = '<span class="label">' + esc(t.label) + '</span><span class="id">' + esc(node.id) +
-      '</span><span class="kill" title="удалить ноду">&#10005;</span>';
-    head.querySelector('.kill').addEventListener('click', function (ev) {
+    if (t.description) { head.title = t.description; }
+    head.innerHTML = '<span class="fold">' + (state.collapsed[node.id] ? '&#9656;' : '&#9662;') + '</span>' +
+      '<span class="label">' + esc(t.label) + '</span><span class="id">' + esc(node.id) +
+      '</span><span class="badge">#' + (index + 1) + '</span>' +
+      (hasAdvanced(t) ? '<span class="adv-toggle" title="показать/скрыть доп. параметры">доп.</span>' : '') +
+      '<span class="kill" title="удалить ноду">&#10005;</span>';
+    var advBtn = head.querySelector('.adv-toggle');
+    if (advBtn) {
+      advBtn.addEventListener('mousedown', function (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        state.advanced[node.id] = !state.advanced[node.id];
+        render();
+      });
+    }
+    head.querySelector('.kill').addEventListener('mousedown', function (ev) {
+      // mousedown, а не click: drag пересоздаёт DOM между нажатием и
+      // отпусканием, и click на старый узел не доходит.
       ev.stopPropagation();
+      ev.preventDefault();
       call('remove_node', { graph: g.id, node: node.id });
+    });
+    head.querySelector('.fold').addEventListener('mousedown', function (ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      state.collapsed[node.id] = !state.collapsed[node.id];
+      render();
     });
     head.addEventListener('mousedown', function (ev) { startNodeDrag(ev, node); });
     if (node.type === 'gn.group' && node.params && node.params.group) {
@@ -298,7 +326,7 @@
 
   function renderPort(g, node, port, kind) {
     var row = document.createElement('div');
-    row.className = 'port ' + kind;
+    row.className = 'port ' + kind + (port.advanced ? ' adv' : '');
     row.dataset.node = node.id;
     row.dataset.port = port.name;
     row.dataset.kind = kind;
@@ -534,6 +562,13 @@
     var dot = node.querySelector('.dot');
     var rect = (dot || node).getBoundingClientRect();
     var host = el('canvas-wrap').getBoundingClientRect();
+    if (!rect.width && !rect.height) {
+      // Свёрнутая нода: порт скрыт, якорь связи — край шапки карточки.
+      var box = document.querySelector('.node[data-node="' + nodeId + '"]');
+      if (!box) { return null; }
+      var br = box.getBoundingClientRect();
+      return { x: (kind === 'in' ? br.left : br.right) - host.left, y: br.top + HEAD_H * state.view.k / 2 - host.top };
+    }
     return { x: rect.left - host.left + rect.width / 2, y: rect.top - host.top + rect.height / 2 };
   }
 
@@ -555,8 +590,68 @@
     svg.appendChild(path);
   }
 
-  function esc(text) {
-    return String(text === undefined || text === null ? '' : text)
+  /* Миникарта в духе ComfyUI: overview нод + рамка видимой области;
+     клик по миникарте центрирует камеру на точке. */
+  var MINI_W = 150, MINI_H = 100;
+
+  function renderMinimap(g) {
+    var svg = el('minimap-svg');
+    if (!svg) { return; }
+    svg.innerHTML = '';
+    if (!g || !g.nodes.length) { state.minimap = null; return; }
+
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    g.nodes.forEach(function (node) {
+      minX = Math.min(minX, node.position[0]);
+      minY = Math.min(minY, node.position[1]);
+      maxX = Math.max(maxX, node.position[0] + NODE_W);
+      maxY = Math.max(maxY, node.position[1] + portLayout(node).height);
+    });
+    var pad = 10;
+    var spanX = Math.max(1, maxX - minX);
+    var spanY = Math.max(1, maxY - minY);
+    var k = Math.min((MINI_W - pad * 2) / spanX, (MINI_H - pad * 2) / spanY);
+    var ox = (MINI_W - spanX * k) / 2 - minX * k;
+    var oy = (MINI_H - spanY * k) / 2 - minY * k;
+    state.minimap = { k: k, ox: ox, oy: oy };
+
+    g.nodes.forEach(function (node) {
+      var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', node.position[0] * k + ox);
+      r.setAttribute('y', node.position[1] * k + oy);
+      r.setAttribute('width', NODE_W * k);
+      r.setAttribute('height', portLayout(node).height * k);
+      r.setAttribute('class', 'mini-node' + (state.sel[node.id] ? ' sel' : ''));
+      svg.appendChild(r);
+    });
+
+    var host = el('canvas-wrap').getBoundingClientRect();
+    var vx = -state.view.x / state.view.k;
+    var vy = -state.view.y / state.view.k;
+    var vr = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    vr.setAttribute('x', vx * k + ox);
+    vr.setAttribute('y', vy * k + oy);
+    vr.setAttribute('width', (host.width / state.view.k) * k);
+    vr.setAttribute('height', (host.height / state.view.k) * k);
+    vr.setAttribute('class', 'mini-view');
+    svg.appendChild(vr);
+  }
+
+  el('minimap').addEventListener('mousedown', function (ev) {
+    var m = state.minimap;
+    if (!m) { return; }
+    ev.stopPropagation();
+    var rect = el('minimap').getBoundingClientRect();
+    var worldX = (ev.clientX - rect.left - m.ox) / m.k;
+    var worldY = (ev.clientY - rect.top - m.oy) / m.k;
+    var host = el('canvas-wrap').getBoundingClientRect();
+    state.view.x = host.width / 2 - worldX * state.view.k;
+    state.view.y = host.height / 2 - worldY * state.view.k;
+    el('canvas').style.backgroundPosition = state.view.x + 'px ' + state.view.y + 'px';
+    render();
+  });
+
+  function esc(text) {    return String(text === undefined || text === null ? '' : text)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
@@ -639,6 +734,12 @@
     call('link', { graph: g.id, from: { node: draft.node, port: draft.port }, to: { node: nodeId, port: portName } });
   }
 
+  function hasAdvanced(t) {
+    var list = (t.inputs || []).concat(t.outputs || []);
+    for (var i = 0; i < list.length; i++) { if (list[i].advanced) { return true; } }
+    return false;
+  }
+
   function startNodeDrag(ev, node) {
     ev.preventDefault();
     var additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
@@ -655,7 +756,13 @@
     });
     state.drag = { items: items, sx: ev.clientX, sy: ev.clientY };
     document.body.classList.add('dragging');
-    render();
+    // Без render(): пересоздание DOM между mousedown и mouseup съедало
+    // click у крестика; подсветку выделения правим точечно через classList.
+    var boxes = document.querySelectorAll('.node');
+    for (var i = 0; i < boxes.length; i++) {
+      var isSelected = !!state.sel[boxes[i].dataset.node];
+      boxes[i].classList[isSelected ? 'add' : 'remove']('selected');
+    }
   }
 
   document.addEventListener('mousemove', function (ev) {
@@ -798,7 +905,8 @@
     var html = '<div class="palette-item cat-catalog" data-catalog="1"><span>Каталог пакетов…</span><span class="t">папка</span></div>';
     var byCat = {};
     state.types.forEach(function (t) {
-      if (filter && (t.label + ' ' + t.type + ' ' + t.category).toLowerCase().indexOf(filter) < 0) { return; }
+      var aliasText = (t.aliases || []).join(' ');
+      if (filter && (t.label + ' ' + t.type + ' ' + t.category + ' ' + aliasText).toLowerCase().indexOf(filter) < 0) { return; }
       (byCat[t.category] = byCat[t.category] || []).push(t);
     });
     state.groups.forEach(function (group) {
@@ -820,7 +928,8 @@
       byCat[cat].forEach(function (t) {
         html += '<div class="palette-item" data-type="' + esc(t.type || 'gn.group') +
           (t.group ? '" data-group="' + esc(t.group) : '') +
-          (t.file ? '" data-file="' + esc(t.file) + '" title="' + esc(t.file) + '"' : '') +
+          (t.file ? '" data-file="' + esc(t.file) + '" title="' + esc(t.file) + '"' :
+            (t.description ? '" title="' + esc(t.description) + '"' : '')) +
           '"><span>' + esc(t.label || t.name || t.file) +
           '</span><span class="t">' + esc(t.id || t.type || 'файл') + '</span></div>';
       });

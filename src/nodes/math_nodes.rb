@@ -168,8 +168,8 @@ module GN
 
       input 'scale', type: :float, default: 4.0, label: 'Частота'
       input 'amount', type: :float, default: 1.0, label: 'Амплитуда'
-      input 'offset', type: :float, default: 0.0, label: 'Смещение UV'
-      input 'use_position', type: :bool, default: false, label: 'По позиции, не по UV'
+      input 'offset', type: :float, default: 0.0, label: 'Смещение UV', advanced: true
+      input 'use_position', type: :bool, default: false, label: 'По позиции, не по UV', advanced: true
       output 'field', type: :field_float, label: 'Поле'
 
       def compute(ctx)

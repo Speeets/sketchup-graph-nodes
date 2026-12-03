@@ -79,7 +79,9 @@ module GN
     # Instance on Points: главный генератор количества. Поля translation /
     # rotation / scale спрашиваются по разу на точку.
     class InstanceOnPoints < GN::Node
-      register 'gn.instances.on_points', label: 'Instance on Points', category: 'Экземпляры'
+      register 'gn.instances.on_points', label: 'Instance on Points', category: 'Экземпляры',
+        aliases: ['расстановка', 'копии', 'разместить'],
+        description: 'Экземпляр компонента в каждой точке домена.'
 
       input 'instance', type: :component, default: '', label: 'Компонент'
       input 'points', type: :geometry, required: true, label: 'Точки'
@@ -87,7 +89,7 @@ module GN
       input 'rotation', type: :field_vector, default: [0, 0, 0], label: 'Поворот (поле), °'
       input 'scale', type: :field_float, default: 1.0, label: 'Масштаб (поле)'
       input 'selection', type: :field_bool, default: true, label: 'Выбор (маска)'
-      input 'max_count', type: :int, default: 0, label: 'Лимит (0 = без лимита)', min: 0, max: 5000, step: 1
+      input 'max_count', type: :int, default: 0, label: 'Лимит (0 = без лимита)', min: 0, max: 5000, step: 1, advanced: true
       output 'geometry', type: :geometry, label: 'Геометрия'
       output 'count', type: :int, label: 'Экземпляров'
 
@@ -152,7 +154,7 @@ module GN
       register 'gn.geometry.realize', label: 'Realize Instances', category: 'Геометрия'
 
       input 'geometry', type: :geometry, required: true, label: 'Геометрия'
-      input 'max_depth', type: :int, default: 2, label: 'Глубина вложенности', min: 0, max: 6, step: 1
+      input 'max_depth', type: :int, default: 2, label: 'Глубина вложенности', min: 0, max: 6, step: 1, advanced: true
       output 'geometry', type: :geometry, label: 'Меш'
 
       def compute(ctx)

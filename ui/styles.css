@@ -63,6 +63,17 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
   position: absolute; pointer-events: none; z-index: 5;
   border: 1px solid var(--accent); background: rgba(74, 158, 218, .12);
 }
+
+/* Миникарта графа в углу (ComfyUI NodesMap): клик — центрировать камеру. */
+#minimap {
+  position: absolute; right: 12px; bottom: 12px; width: 150px; height: 100px;
+  background: rgba(36, 42, 49, .92); border: 1px solid var(--line); border-radius: 6px;
+  z-index: 6; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+}
+#minimap-svg { width: 100%; height: 100%; display: block; }
+#minimap .mini-node { fill: #3d5a75; }
+#minimap .mini-node.sel { fill: var(--accent); }
+#minimap .mini-view { fill: none; stroke: #cfd6de; stroke-width: 1.5; }
 #links, #ghost-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 #nodes { position: absolute; inset: 0; }
 
@@ -76,11 +87,27 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
   display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px;
   background: var(--panel-2); border-radius: 6px 6px 0 0; cursor: move; border-bottom: 1px solid var(--line);
 }
+.node-head .fold { color: var(--muted); cursor: pointer; font-size: 10px; width: 12px; flex: none; }
+.node-head .fold:hover { color: #fff; }
 .node-head .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-head .id { color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
-.node-head .kill { margin-left: auto; cursor: pointer; color: var(--muted); padding: 0 4px; flex: none; }
+.node-head .badge {
+  margin-left: auto; flex: none; color: #cfd6de; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 4px; font: 10px var(--mono); padding: 0 5px;
+}
+.node-head .adv-toggle {
+  flex: none; color: var(--muted); font: 10px var(--mono); cursor: pointer;
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 5px;
+}
+.node-head .adv-toggle:hover { color: #fff; border-color: var(--accent); }
+.node-head .kill { margin-left: 6px; cursor: pointer; color: var(--muted); padding: 0 4px; flex: none; }
 .node-head .kill:hover { color: var(--err); }
 .node-cat { color: var(--accent); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+
+/* Свёрнутая нода: шапка + порты скрыты (ComfyUI ▾). */
+.node.collapsed .port { display: none; }
+/* Доп. параметры видны только при show-adv. */
+.node:not(.show-adv) .port.adv { display: none; }
 
 /* Высота шапки и каждого ряда портов фиксирована и совпадает с константами
    app.js (HEAD_H=34, PORT_H=22): иначе перенос подписи раздувает ряд, а
