@@ -186,7 +186,8 @@ valid}` без импорта; кривой JSON помечается `valid: fa
 
 `native/gn_core.cpp` — компактное `extern "C"` ядро без зависимостей от
 SketchUp API: `gn_fnv1a`, `gn_value_noise` (одиночный и пакетный
-`gn_value_noise_batch`), `gn_mask_filter`. Сборка — `native/build.ps1`
+`gn_value_noise_batch`), `gn_mask_filter`, `gn_kdtree_build` /
+`gn_kdtree_nearest`. Сборка — `native/build.ps1`
 (MSVC x64 через Visual Studio Build Tools, без сторонних гемов); артефакты
 `*.dll/*.lib/*.obj` в `.gitignore`.
 
@@ -199,3 +200,16 @@ SketchUp API: `gn_fnv1a`, `gn_value_noise` (одиночный и пакетны
 кириллица), шум (сетка с отрицательными значениями, допуск 1e-12) и
 фильтр маски (keep/invert) — при отсутствии DLL проверка фиксирует
 `mode: pure-ruby fallback`.
+
+## KD-tree и `gn.points.nearest`
+
+`gn_kdtree_build` + `gn_kdtree_nearest` в `gn_core.cpp` — неявный KD-tree
+на перестановке индексов: сборка детерминирована (подотрезок сортируется
+стабильно по `(координата, индекс)`, медиана `(lo+hi)/2` делит
+`[lo, mid)` / `(mid, hi]`), обход поиска — near→far с отсечением по
+`diff² <= best²`. При равенстве расстояний выигрывает меньший индекс —
+то же правило в Ruby-фолбэке `kdtree_nearest_ruby`. Нода
+`gn.points.nearest` (входы `points`/`query`, `max_distance` в `advanced`)
+отдаёт домен ближайших точек с атрибутом `index` и полем `distance` (мм);
+выходная геометрия повторяет размер домена запроса. Тест `10g_native_kdtree`
+сверяет native, фолбэк и перебор `O(n·m)` на дублях и ties.

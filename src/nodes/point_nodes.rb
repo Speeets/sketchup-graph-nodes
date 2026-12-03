@@ -117,6 +117,45 @@ module GN
       end
     end
 
+    # Для каждой точки запроса — ближайшая точка источника. KD-tree:
+    # native C++ (Fiddle) или тот же алгоритм на чистом Ruby без DLL.
+    class NearestPoints < GN::Node
+      register 'gn.points.nearest', label: 'Nearest Point', category: 'Точки',
+        aliases: ['ближайшая точка', 'привязка', 'nearest', 'искать ближайший'],
+        description: 'Для каждой точки запроса — ближайшая точка источника (KD-tree).'
+
+      input 'points', type: :geometry, required: true, label: 'Источники'
+      input 'query', type: :geometry, required: true, label: 'Запрос'
+      input 'max_distance', type: :length_mm, default: 0.0,
+            label: 'Лимит, мм (0 = без лимита)', min: 0, max: 100_000, step: 10, advanced: true
+      output 'geometry', type: :geometry, label: 'Ближайшие точки'
+      output 'distance', type: :field_float, label: 'Расстояние, мм'
+
+      def compute(ctx)
+        src = ctx.geometry('points')
+        qry = ctx.geometry('query')
+        lim = ctx.length('max_distance', 0.0)
+        raise GraphError, 'источник точек пуст' if src.points.empty?
+
+        idx = GN::Native.kdtree_nearest(src.points, qry.points)
+        geometry = GN::Geometry.new
+        dist     = []
+        idx.each_with_index do |k, j|
+          p = src.points[k]
+          q = qry.points[j]
+          d = Math.sqrt((p[0] - q[0])**2 + (p[1] - q[1])**2 + (p[2] - q[2])**2)
+          raise GraphError, "нет точки ближе лимита #{lim} мм (минимум #{d.round(1)} мм)" if lim > 0 && d > lim
+
+          geometry.add_point(p.dup)
+          dist << GN.to_mm(d) # домен внутри в дюймах — выход поля в мм, как входы
+        end
+        geometry.set_attribute('index', idx)
+
+        { 'geometry' => geometry,
+          'distance' => GN::Field.new(->(s) { dist[s.index] }) }
+      end
+    end
+
     # Облако точек из произвольного распределения по прямоугольнику (для рассыпания).
     class ScatterPoints < GN::Node
       register 'gn.points.scatter', label: 'Scatter (случайные точки)', category: 'Точки'

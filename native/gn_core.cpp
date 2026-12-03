@@ -4,6 +4,7 @@
 //   * только extern "C" и POD-типы — ABI стабилен для Fiddle;
 //   * арифметика повторяет Ruby-эталон из src/core.rb бит-в-бит (detrand);
 //   * DLL не ссылается на SketchUp API: чистые функции над массивами.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -68,6 +69,68 @@ int32_t gn_mask_filter(const int8_t* mask, int32_t count, int32_t invert,
     if (invert ? !value : value) out[kept++] = i;
   }
   return kept;
+}
+
+// KD-tree над точками (n*3 double, мм): неявное дерево на перестановке
+// idx[0..n). Детерминизм для сверки с Ruby-эталоном: подотрезок
+// сортируется стабильно по (координата, индекс), медиана (lo+hi)/2 делит
+// [lo, mid) / (mid+1, hi). Тот же порядок обхода у поиска.
+static void kdtree_build_rec(const double* pts, int32_t* idx,
+                             int32_t lo, int32_t hi, int32_t depth) {
+  if (hi - lo <= 1) return;
+  const int32_t axis = depth % 3;
+  const int32_t mid  = (lo + hi) / 2;
+  std::sort(idx + lo, idx + hi, [&](int32_t a, int32_t b) {
+    const double ka = pts[a * 3 + axis];
+    const double kb = pts[b * 3 + axis];
+    if (ka != kb) return ka < kb;
+    return a < b;
+  });
+  kdtree_build_rec(pts, idx, lo, mid, depth + 1);
+  kdtree_build_rec(pts, idx, mid + 1, hi, depth + 1);
+}
+
+void gn_kdtree_build(const double* pts, int32_t n, int32_t* idx) {
+  for (int32_t i = 0; i < n; ++i) idx[i] = i;
+  if (n > 0) kdtree_build_rec(pts, idx, 0, n, 0);
+}
+
+struct KdBest { int32_t i; double d2; };
+
+static void kdtree_search_rec(const double* pts, const int32_t* idx,
+                              int32_t lo, int32_t hi, int32_t depth,
+                              const double* q, KdBest* best) {
+  if (lo >= hi) return;
+  const int32_t axis = depth % 3;
+  const int32_t mid  = (lo + hi) / 2;
+  const int32_t p    = idx[mid];
+  const double dx = pts[p * 3] - q[0];
+  const double dy = pts[p * 3 + 1] - q[1];
+  const double dz = pts[p * 3 + 2] - q[2];
+  const double d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 < best->d2 || (d2 == best->d2 && p < best->i)) {
+    best->d2 = d2;
+    best->i = p;
+  }
+  const double diff = q[axis] - pts[p * 3 + axis];
+  if (diff < 0.0) {
+    kdtree_search_rec(pts, idx, lo, mid, depth + 1, q, best);
+    if (diff * diff <= best->d2) kdtree_search_rec(pts, idx, mid + 1, hi, depth + 1, q, best);
+  } else {
+    kdtree_search_rec(pts, idx, mid + 1, hi, depth + 1, q, best);
+    if (diff * diff <= best->d2) kdtree_search_rec(pts, idx, lo, mid, depth + 1, q, best);
+  }
+}
+
+// Ближайшая точка источника для каждой из m точек запроса (m*3 double):
+// out[j] = исходный индекс points (при равенстве расстояний — меньший индекс).
+void gn_kdtree_nearest(const double* pts, const int32_t* idx, int32_t n,
+                       const double* q, int32_t m, int32_t* out) {
+  for (int32_t j = 0; j < m; ++j) {
+    KdBest best = { -1, 1.7976931348623157e308 };  // DBL_MAX без <cfloat>
+    if (n > 0) kdtree_search_rec(pts, idx, 0, n, 0, q + j * 3, &best);
+    out[j] = best.i;
+  }
 }
 
 }  // extern "C"

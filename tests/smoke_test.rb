@@ -331,6 +331,53 @@ module GN
           skip_info.merge('noise_delta' => delta, 'kept' => native_inv.length, 'mode' => 'fiddle-c++')
         end
 
+        check(results, '10g_native_kdtree') do
+          # KD-tree: native, чистый Ruby-фолбэк и перебор совпадают на
+          # псевдослучайных координатах (отрицательные, дубли, ties).
+          pts = (0...64).map do |i|
+            [((i * 37) % 23) * 57.5 - 600, ((i * 53) % 19) * 41.25 - 200, (i % 5) * 90.0]
+          end
+          pts[7] = pts[3] # дубликат точки: tie-break должен дать меньший индекс
+          qry = (0...16).map { |i| [i * 83.0 - 700, ((i * 17) % 13) * 60.0, 45.0] }
+          brute = qry.map do |q|
+            best_i, best_d = -1, Float::INFINITY
+            pts.each_with_index do |p, k|
+              d = (p[0] - q[0])**2 + (p[1] - q[1])**2 + (p[2] - q[2])**2
+              best_i, best_d = k, d if d < best_d || (d == best_d && k < best_i)
+            end
+            best_i
+          end
+
+          fallback = GN::Native.kdtree_nearest_ruby(pts, qry)
+          raise "kdtree fallback разошёлся с перебором: #{fallback}" unless fallback == brute
+          if GN::Native.available?
+            native = GN::Native.kdtree_nearest(pts, qry)
+            raise "kdtree native разошёлся: #{native}" unless native == brute
+          end
+          raise 'kdtree пустой источник' unless GN::Native.kdtree_nearest([], [[0, 0, 0]]) == [-1]
+
+          # Нода: query-углы вокруг grid 4x3 -> индексы ближайших узлов сетки.
+          graph = Graph.new(id: 't-kdtree', name: 't-kdtree')
+          graph.add_node('gn.points.grid', id: 'grid',
+                         params: { 'count_x' => 4, 'count_y' => 3, 'dx' => 300.0, 'dy' => 200.0 })
+          graph.add_node('gn.points.line', id: 'q',
+                         params: { 'start' => [40, 40, 0], 'end' => [940, 440, 0], 'count' => 5 })
+          graph.add_node('gn.points.nearest', id: 'near')
+          graph.link('grid', 'geometry', 'near', 'points')
+          graph.link('q', 'geometry', 'near', 'query')
+          outputs = Run.new(graph, model, dry: true).node_outputs(graph.nodes['near'])
+          geo = outputs['geometry']
+          got = (0...geo.points.length).map { |i| geo.attribute('index', i) }
+          # grid 4x3 (dx 300, dy 200); query (40,40)..(940,440) шагом:
+          # (40,40)->0, (265,140)->5, (490,240)->6, (715,340)->10, (940,440)->11
+          raise "nearest: #{got}" unless got == [0, 5, 6, 10, 11]
+          d0 = outputs['distance'].sample(Struct.new(:index).new(0))
+          raise "distance[0]: #{d0}" unless (d0 - Math.sqrt(40.0**2 + 40.0**2)).abs < 1e-9
+
+          { 'queries' => qry.length, 'points' => pts.length,
+            'mode' => GN::Native.available? ? 'fiddle-c++' : 'pure-ruby fallback' }
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.
