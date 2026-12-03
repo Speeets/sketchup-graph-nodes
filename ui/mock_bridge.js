@@ -11,6 +11,7 @@
 
   var db = {
     graphs: [],
+    groups: [],
     active: null,
     seed: function () {
       if (db.graphs.length) { return; }
@@ -178,6 +179,30 @@
       }
       if (cmd === 'preview') {
         return { ok: true, shown: 0, text: 'предпросмотр — mock' };
+      }
+      if (cmd === 'groups') { return { ok: true, groups: db.groups }; }
+      if (cmd === 'create_group') {
+        var gid = db.unique ? db.unique('group') : 'group';
+        var group = { id: gid, name: args.name || gid, inputs: [], outputs: [], nodes: (args.nodes || []).length, links: 0 };
+        db.groups.push(group);
+        return { ok: true, graph: g, group: group, groups: db.groups, note: 'группа ' + gid + ' создана (mock)' };
+      }
+      if (cmd === 'remove_group') {
+        db.groups = db.groups.filter(function (x) { return x.id !== args.group; });
+        return { ok: true, groups: db.groups, note: 'группа удалена (mock)' };
+      }
+      if (cmd === 'update_group') {
+        var upd = null;
+        db.groups.forEach(function (x) { if (x.id === args.group) { upd = x; } });
+        if (!upd) { return { ok: false, unknown: 'группа не найдена: ' + args.group }; }
+        if (args.name) { upd.name = args.name; }
+        [['inputs', args.inputs], ['outputs', args.outputs]].forEach(function (pair) {
+          if (!pair[1]) { return; }
+          pair[1].forEach(function (patch) {
+            upd[pair[0]].forEach(function (p) { if (p.name === patch.name && patch.label) { p.label = patch.label; } });
+          });
+        });
+        return { ok: true, group: upd, groups: db.groups, note: 'группа обновлена (mock)' };
       }
       if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'save' ||
           cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {

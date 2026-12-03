@@ -87,6 +87,8 @@ button.primary { background: #2f6f9e; border-color: #3d84bb; }
 .port.out .dot:hover { border-color: var(--ok); }
 .port.linked .dot { background: var(--accent); border-color: var(--accent); }
 .port .name { font-size: 12px; }
+.port .name.renameable { cursor: pointer; border-bottom: 1px dotted #888; }
+.port .name.renameable:hover { color: #fff; border-bottom-color: #fff; }
 .port .type { color: var(--muted); font: 10px var(--mono); margin-left: auto; }
 .port .editor { margin-left: auto; display: flex; gap: 3px; align-items: center; }
 .port .editor input[type="range"] {

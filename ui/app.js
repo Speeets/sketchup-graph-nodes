@@ -86,6 +86,7 @@
 
   var state = {
     graphs: [], active: null, types: [], groups: [], problems: [],
+    crumbs: {},
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null
   };
@@ -150,6 +151,8 @@
       if (res.unknown) { toast(res.unknown, 'err'); }
       if (res.message) { toast(res.message, 'err'); }
       if (res.graph) { replaceGraph(res.graph); }
+      if (res.group) { replaceGroup(res.group); }
+      if (res.groups) { state.groups = res.groups; renderPalette(); }
       if (res.problems) { showProblems(res.problems); }
       if (res.state) { renderStatus(res.state); }
       if (res.graphs) {
@@ -172,6 +175,23 @@
     state.graphs.push(g);
     state.active = g.id;
     renderGraphSelect();
+  }
+
+  function replaceGroup(summary) {
+    if (!summary) { return; }
+    for (var i = 0; i < state.groups.length; i++) {
+      if (state.groups[i].id === summary.id) { state.groups[i] = summary; renderPalette(); return; }
+    }
+    state.groups.push(summary);
+    renderPalette();
+  }
+
+  // Дрелл-ин: двойной клик по Group-ноде открывает её подграф на том же
+  // холсте; «← имя» в шапке возвращает в родительский граф.
+  function openGroup(parentId, groupId) {
+    var gid = 'group:' + groupId;
+    state.crumbs[gid] = parentId;
+    call('graph', { graph: gid });
   }
 
   /* ---------------- отрисовка ---------------- */
@@ -221,6 +241,13 @@
       call('remove_node', { graph: g.id, node: node.id });
     });
     head.addEventListener('mousedown', function (ev) { startNodeDrag(ev, node); });
+    if (node.type === 'gn.group' && node.params && node.params.group) {
+      head.title = 'двойной клик — открыть подграф группы';
+      head.addEventListener('dblclick', function (ev) {
+        ev.stopPropagation();
+        openGroup(g.id, node.params.group);
+      });
+    }
     box.appendChild(head);
 
     layout.inputs.forEach(function (port) { box.appendChild(renderPort(g, node, port, 'in')); });
@@ -249,6 +276,19 @@
     var name = document.createElement('span');
     name.className = 'name';
     name.textContent = port.label || port.name;
+    if (g.id.indexOf('group:') === 0 &&
+        (node.type === 'gn.group.input' || node.type === 'gn.group.output')) {
+      name.className = 'name renameable';
+      name.title = 'клик — переименовать подпись порта группы';
+      name.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var next = prompt('Подпись порта ' + port.name + ':', port.label || port.name);
+        if (next === null || next.trim() === '') { return; }
+        var patch = {};
+        patch[node.type === 'gn.group.input' ? 'inputs' : 'outputs'] = [{ name: port.name, label: next.trim() }];
+        call('update_group', { group: g.id.slice(6), name: null, inputs: patch.inputs, outputs: patch.outputs });
+      });
+    }
     row.appendChild(name);
 
     if (kind === 'in' && !link) {
@@ -634,12 +674,23 @@
     state.graphs.forEach(function (g) {
       var option = document.createElement('option');
       option.value = g.id;
-      option.textContent = g.name + ' [' + g.nodes.length + ' нод]';
+      option.textContent = (g.id.indexOf('group:') === 0 ? '⊞ ' : '') + g.name + ' [' + g.nodes.length + ' нод]';
       if (g.id === state.active) { option.selected = true; }
       select.appendChild(option);
     });
     var g = graph();
     el('graph-name').value = g ? g.name : '';
+
+    var crumb = el('btn-crumb');
+    var parent = state.active && state.active.indexOf('group:') === 0 ? state.crumbs[state.active] : null;
+    if (parent) {
+      var pg = null;
+      for (var i = 0; i < state.graphs.length; i++) { if (state.graphs[i].id === parent) { pg = state.graphs[i]; } }
+      crumb.textContent = '← ' + (pg ? pg.name : 'граф');
+      crumb.className = '';
+    } else {
+      crumb.className = 'hidden';
+    }
   }
 
   function renderStatus(st) {
@@ -654,6 +705,16 @@
     state.active = el('graph-select').value;
     showProblems([]);
     fitIfNeeded();
+  });
+
+  el('btn-crumb').addEventListener('click', function () {
+    var parent = state.active && state.crumbs[state.active];
+    if (!parent) { return; }
+    state.active = parent;
+    showProblems([]);
+    fitIfNeeded();
+    renderGraphSelect();
+    render();
   });
 
   el('graph-name').addEventListener('change', function () {

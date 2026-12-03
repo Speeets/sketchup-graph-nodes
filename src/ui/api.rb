@@ -11,7 +11,8 @@ module GN
   module UI
     module Api
       MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node
-                    new_graph duplicate_graph remove_graph].freeze
+                    new_graph duplicate_graph remove_graph
+                    create_group remove_group update_group].freeze
 
       # Единственный список команд, которые мост пропускает к Api. Всё, чего
       # здесь нет, возвращается как ошибка, а не как NoMethodError.
@@ -20,7 +21,7 @@ module GN
                     rename_graph new_graph duplicate_graph remove_graph
                     apply preview hide_preview save reload
                     export import clear_output
-                    groups create_group remove_group].freeze
+                    groups create_group remove_group update_group].freeze
 
       class << self
         def dispatch(command, payload)
@@ -145,7 +146,14 @@ module GN
 
         def rename_graph(payload)
           target = find_graph(payload['graph'])
+          return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+
           target.name = payload['name'].to_s
+          # Для подграфа группы имя живёт в определении: синхронизируем его,
+          # иначе палитра и Group-нода покажут старую подпись.
+          group = GN::GroupLibrary.find_by_graph(target)
+          group.name = target.name unless group.nil?
+          persist unless group.nil?
           ok_payload(target, note: 'граф переименован')
         end
 
@@ -172,6 +180,7 @@ module GN
         def duplicate_graph(payload)
           target = find_graph(payload['graph'])
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+          return fail(message: 'подграф группы нельзя дублировать как граф — дублируйте ноду Group') if target.id.to_s.start_with?('group:')
 
           copy = target.dup_graph
           base = "#{target.id}-copy"
@@ -191,6 +200,7 @@ module GN
         def remove_graph(payload)
           target = find_graph(payload['graph'])
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+          return fail(message: 'подграф группы удаляется командой remove_group') if target.id.to_s.start_with?('group:')
 
           model   = Sketchup.active_model
           removed = 0
@@ -237,9 +247,24 @@ module GN
           return fail(message: "группа используется графами: #{used.map(&:id).join(', ')}") unless used.empty?
 
           GN::GroupLibrary.remove(id)
+          @caches&.delete("group:#{id}")
           persist
           { 'ok' => true, 'groups' => GN::GroupLibrary.all.map(&:summary),
             'note' => "группа #{id} удалена" }
+        end
+
+        # Правка определения группы: имя и подписи интерфейсных портов.
+        # Машинные имена портов не меняются — связи внутри подграфа и у
+        # внешних Group-нод остаются валидными.
+        def update_group(payload)
+          group = GN::GroupLibrary.find(payload['group'])
+          return fail(unknown: "группа не найдена: #{payload['group']}") if group.nil?
+
+          group.update(name: payload['name'], inputs: payload['inputs'], outputs: payload['outputs'])
+          persist
+          { 'ok' => true, 'group' => group.summary, 'graph' => group.graph.to_h,
+            'groups' => GN::GroupLibrary.all.map(&:summary),
+            'note' => "группа #{group.id} обновлена" }
         end
 
         # --- выполнение ---------------------------------------------------
@@ -247,6 +272,7 @@ module GN
         def apply(payload)
           target = find_graph(payload['graph'])
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+          return fail(message: 'подграф группы применяет родительский граф — нажмите Применить в нём') if target.id.to_s.start_with?('group:')
 
           target.validate!
           report = GN::Evaluator.rebuild(target, cache: cache_for(target))
@@ -258,6 +284,7 @@ module GN
         def preview(payload)
           target = find_graph(payload['graph'])
           return fail(unknown: "граф не найден: #{payload['graph']}") if target.nil?
+          return fail(message: 'подграф группы показывает родительский граф') if target.id.to_s.start_with?('group:')
 
           count, stats = GN::Preview.show_graph_with_stats(target, cache: cache_for(target))
           { 'ok' => true, 'shown' => count, 'cache' => stats,
@@ -271,6 +298,7 @@ module GN
 
         def clear_output(payload)
           target = find_graph(payload['graph'])
+          return fail(message: 'у подграфа группы нет собственного вывода в модели') if target && target.id.to_s.start_with?('group:')
           model  = Sketchup.active_model
           model.start_operation('GraphNodes: удаление вывода', true)
           removed = target ? target.nodes.values.sum do |node|
@@ -334,7 +362,12 @@ module GN
         def find_graph(id)
           return store.first if id.nil? || id.to_s.empty?
 
-          store.find { |graph| graph.id == id.to_s }
+          key = id.to_s
+          # group:<id> — внутренний граф Node Group: все команды редактирования
+          # (set_param/link/move_node) работают с подграфом без дублирования.
+          return GN::GroupLibrary.find(key.sub(/\Agroup:/, ''))&.graph if key.start_with?('group:')
+
+          store.find { |graph| graph.id == key }
         end
 
         def persist

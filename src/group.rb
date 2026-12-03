@@ -27,6 +27,19 @@ module GN
       @outputs.find { |port| port['name'] == name.to_s }
     end
 
+    # Правка определения из UI: имя и подписи портов. Машинные имена портов
+    # не меняются, поэтому связи подграфа и внешних Group-нод не ломаются,
+    # а revision пересчитается сам (внешний кэш сбросится).
+    def update(name: nil, inputs: nil, outputs: nil)
+      unless name.nil? || name.to_s.empty?
+        @name = name.to_s
+        @graph.name = @name
+      end
+      apply_labels(@inputs, inputs)
+      apply_labels(@outputs, outputs)
+      self
+    end
+
     def to_h
       {
         'id'      => @id,
@@ -68,6 +81,19 @@ module GN
     end
 
     private
+
+    def apply_labels(list, patch)
+      return if patch.nil?
+
+      Array(patch).each do |raw|
+        next unless raw.is_a?(Hash)
+
+        port = list.find { |p| p['name'] == raw['name'].to_s }
+        next if port.nil? || raw['label'].nil? || raw['label'].to_s.empty?
+
+        port['label'] = raw['label'].to_s
+      end
+    end
 
     def normalize_ports(list)
       Array(list).map do |raw|

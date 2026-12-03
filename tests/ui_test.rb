@@ -36,7 +36,7 @@ module GN
           declared = %w[node_types graphs graph state validate set_param add_node remove_node
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
                         apply preview hide_preview save reload export import clear_output
-                        groups create_group remove_group]
+                        groups create_group remove_group update_group]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -354,6 +354,56 @@ module GN
 
           { 'group' => group_id, 'inputs' => created['group']['inputs'].length,
             'outputs' => created['group']['outputs'].length, 'faces' => faces }
+        end
+
+        check(results, '13f_редактирование_группы') do
+          inner_id = "group:#{group_id}"
+
+          inner = api.dispatch('graph', { 'graph' => inner_id })
+          raise "подграф группы не открыт: #{inner['message'] || inner['error']}" unless inner['ok']
+          ids = inner['graph']['nodes'].map { |n| n['id'] }
+          raise "в подграфе нет нод: #{ids}" unless (ids - ['group_in', 'group_out', 'box_group']).empty?
+
+          param = api.dispatch('set_param', { 'graph' => inner_id, 'node' => 'box_group',
+                                              'param' => 'size_x', 'value' => 200.0 })
+          raise "set_param в подграфе не прошёл: #{param['message'] || param['error']}" unless param['ok']
+          changed = param['graph']['nodes'].find { |n| n['id'] == 'box_group' }['params']['size_x']
+          raise "размер не применён: #{changed}" unless changed.to_f == 200.0
+
+          renamed = api.dispatch('rename_graph', { 'graph' => inner_id, 'name' => 'Группа (правка)' })
+          raise 'rename_graph подграфа не прошёл' unless renamed['ok']
+          listed = api.dispatch('groups', {})['groups']
+          entry = listed.find { |g| g['id'] == group_id }
+          raise "группа не переименована: #{entry && entry['name']}" unless entry && entry['name'] == 'Группа (правка)'
+
+          port_name = entry['outputs'].first['name']
+          upd = api.dispatch('update_group', { 'group' => group_id,
+                                               'outputs' => [{ 'name' => port_name, 'label' => 'Габарит' }] })
+          raise "update_group не прошёл: #{upd['message'] || upd['error']}" unless upd['ok']
+          label = upd['group']['outputs'].find { |p| p['name'] == port_name }['label']
+          raise "подпись порта не обновлена: #{label}" unless label == 'Габарит'
+
+          # Групповые ноды не управляются командами графа напрямую.
+          %w[duplicate_graph remove_graph apply preview clear_output].each do |cmd|
+            guarded = api.dispatch(cmd, { 'graph' => inner_id })
+            raise "#{cmd} не защищён для подграфа" if guarded['ok']
+          end
+
+          # Изменения внутри подграфа видны родителю: apply даёт box 200×100×100.
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply после правки подграфа: #{applied['message'] || applied['error']}" unless applied['ok']
+          container = managed_containers(model, SCRATCH).first
+          raise 'контейнер не найден' if container.nil?
+          bbox = container.bounds
+          dx_mm = GN.to_mm(bbox.width)
+          raise "ширина через группу #{dx_mm.round(1)} мм вместо 200" unless (dx_mm - 200.0).abs < 0.01
+          raise 'граней не 6' unless container.entities.grep(Sketchup::Face).length == 6
+
+          cleared = api.dispatch('clear_output', { 'graph' => SCRATCH })
+          raise 'clear_output после правки группы не прошёл' unless cleared['ok']
+
+          { 'inner_nodes' => ids.length, 'rename' => entry['name'],
+            'label' => label, 'width_mm' => dx_mm.round(1), 'guards' => 5 }
         end
 
         check(results, '14_один_шаг_undo_на_apply') do

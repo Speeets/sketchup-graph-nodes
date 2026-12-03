@@ -1,11 +1,11 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-03 14:52
+- Дата: 2026-12-03 15:15
 - SketchUp 26.2.243 / Ruby 3.2.2
 - Модель: gn_recovery2.skp
 - Типов нод: 26
-- Команд интерфейса: 26
-- Итог: ALL PASS (42/42)
+- Команд интерфейса: 27
+- Итог: ALL PASS (43/43)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
@@ -29,19 +29,19 @@
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
 | 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":15381,"container_after_rebuild":15448,"restored_by_undo":15381} |
+| 14_undo_откатывает_всё | PASS | {"container_before":30024,"container_after_rebuild":30091,"restored_by_undo":30024} |
 | 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.085,"cleaned":1} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.107,"cleaned":1} |
 | 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
 
-Итог: ALL PASS (21/21)
+Итог: ALL PASS (22/22)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
-| 01_реестр_команд | PASS | {"commands":26,"unknown_rejected":true} |
+| 01_реестр_команд | PASS | {"commands":27,"unknown_rejected":true} |
 | 02_дескрипторы_палитры | PASS | {"types":23,"categories":6} |
 | 03_чтение_модели_и_статус | PASS | {"graphs":1,"state_keys":["graphs","managed","model","preview","root_entities","selection","su"]} |
 | 04_новый_граф | PASS | {"nodes":2,"links":1,"graphs":2} |
@@ -58,8 +58,9 @@
 | 13c_диапазоны_слайдеров | PASS | {"slider_ports":14} |
 | 13d_тихий_set_param | PASS | {"quiet_payload":["ok"]} |
 | 13e_создание_группы | PASS | {"group":"group","inputs":0,"outputs":1,"faces":6} |
+| 13f_редактирование_группы | PASS | {"inner_nodes":3,"rename":"Группа (правка)","label":"Габарит","width_mm":200.0,"guards":5} |
 | 14_один_шаг_undo_на_apply | PASS | {"undone_containers":1,"rebuilt":1} |
-| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":21,"js_errors":0} |
+| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":24,"js_errors":0} |
 | 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":18,"user_geometry_untouched":true} |
 | 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1,"groups_left":0} |
 
@@ -76,7 +77,7 @@
 | Пунктов палитры | 20 |
 | Активный граф | demo-scatter |
 | Масштаб холста | 0.64 |
-| Команд через мост | 21 |
+| Команд через мост | 24 |
 | JS-ошибок | 0 |
 
 ## Как воспроизвести
