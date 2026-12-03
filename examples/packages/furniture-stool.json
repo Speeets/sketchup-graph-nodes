@@ -1,0 +1,508 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "furniture-stool",
+      "name": "Мебель: Табурет",
+      "inputs": [
+        {
+          "name": "seat_w",
+          "type": "length_mm",
+          "default": 320.0,
+          "label": "Сиденье, ширина, мм",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "seat_d",
+          "type": "length_mm",
+          "default": 320.0,
+          "label": "Сиденье, глубина, мм",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "seat_t",
+          "type": "length_mm",
+          "default": 40.0,
+          "label": "Сиденье, толщина, мм",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "leg_h",
+          "type": "length_mm",
+          "default": 440.0,
+          "label": "Ножки, высота, мм",
+          "field": false,
+          "required": false
+        },
+        {
+          "name": "leg_t",
+          "type": "length_mm",
+          "default": 50.0,
+          "label": "Ножки, сечение, мм",
+          "field": false,
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "geometry",
+          "type": "geometry",
+          "default": null,
+          "label": "Геометрия",
+          "field": false,
+          "required": false
+        }
+      ],
+      "graph": {
+        "schema": 1,
+        "id": "group:furniture-stool",
+        "name": "Мебель: Табурет",
+        "nodes": [
+          {
+            "id": "in",
+            "type": "gn.group.input",
+            "position": [
+              -560,
+              0
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "top",
+            "type": "gn.input.box",
+            "position": [
+              -260,
+              -200
+            ],
+            "params": {
+              "size_x": 320.0,
+              "size_y": 320.0,
+              "size_z": 40.0,
+              "origin": [
+                0,
+                0,
+                440
+              ]
+            }
+          },
+          {
+            "id": "l1",
+            "type": "gn.input.box",
+            "position": [
+              -260,
+              -60
+            ],
+            "params": {
+              "size_x": 50.0,
+              "size_y": 50.0,
+              "size_z": 440.0,
+              "origin": [
+                0,
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "id": "l2",
+            "type": "gn.input.box",
+            "position": [
+              -260,
+              80
+            ],
+            "params": {
+              "size_x": 50.0,
+              "size_y": 50.0,
+              "size_z": 440.0,
+              "origin": [
+                270,
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "id": "l3",
+            "type": "gn.input.box",
+            "position": [
+              -260,
+              220
+            ],
+            "params": {
+              "size_x": 50.0,
+              "size_y": 50.0,
+              "size_z": 440.0,
+              "origin": [
+                0,
+                270,
+                0
+              ]
+            }
+          },
+          {
+            "id": "l4",
+            "type": "gn.input.box",
+            "position": [
+              -260,
+              360
+            ],
+            "params": {
+              "size_x": 50.0,
+              "size_y": 50.0,
+              "size_z": 440.0,
+              "origin": [
+                270,
+                270,
+                0
+              ]
+            }
+          },
+          {
+            "id": "j1",
+            "type": "gn.geometry.join",
+            "position": [
+              0,
+              -120
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "j2",
+            "type": "gn.geometry.join",
+            "position": [
+              0,
+              120
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "j3",
+            "type": "gn.geometry.join",
+            "position": [
+              0,
+              320
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "j4",
+            "type": "gn.geometry.join",
+            "position": [
+              240,
+              100
+            ],
+            "params": {
+            }
+          },
+          {
+            "id": "out",
+            "type": "gn.group.output",
+            "position": [
+              460,
+              100
+            ],
+            "params": {
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": {
+              "node": "in",
+              "port": "seat_w",
+              "index": 0
+            },
+            "to": {
+              "node": "top",
+              "port": "size_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "seat_d",
+              "index": 0
+            },
+            "to": {
+              "node": "top",
+              "port": "size_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "seat_t",
+              "index": 0
+            },
+            "to": {
+              "node": "top",
+              "port": "size_z",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_h",
+              "index": 0
+            },
+            "to": {
+              "node": "l1",
+              "port": "size_z",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l1",
+              "port": "size_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l1",
+              "port": "size_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_h",
+              "index": 0
+            },
+            "to": {
+              "node": "l2",
+              "port": "size_z",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l2",
+              "port": "size_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l2",
+              "port": "size_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_h",
+              "index": 0
+            },
+            "to": {
+              "node": "l3",
+              "port": "size_z",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l3",
+              "port": "size_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l3",
+              "port": "size_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_h",
+              "index": 0
+            },
+            "to": {
+              "node": "l4",
+              "port": "size_z",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l4",
+              "port": "size_x",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "in",
+              "port": "leg_t",
+              "index": 0
+            },
+            "to": {
+              "node": "l4",
+              "port": "size_y",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "top",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j1",
+              "port": "a",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "l1",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j1",
+              "port": "b",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "j1",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j2",
+              "port": "a",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "l2",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j2",
+              "port": "b",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "j2",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j3",
+              "port": "a",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "l3",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j3",
+              "port": "b",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "j3",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j4",
+              "port": "a",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "l4",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "j4",
+              "port": "b",
+              "index": 0
+            }
+          },
+          {
+            "from": {
+              "node": "j4",
+              "port": "geometry",
+              "index": 0
+            },
+            "to": {
+              "node": "out",
+              "port": "geometry",
+              "index": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

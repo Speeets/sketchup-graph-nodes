@@ -497,6 +497,71 @@ module GN
             'inputs' => entry['inputs'].length, 'duplicate' => second_id }
         end
 
+        check(results, '13i_пакет_мебели') do
+          # Самоочистка следов прерванных прогонов.
+          GN::GroupLibrary.all.map(&:id).grep(/\Afurniture-stool(-\d+)?\z/).each do |id|
+            api.dispatch('remove_group', { 'group' => id })
+          end
+
+          catalog = api.dispatch('group_catalog', {})
+          entry = catalog['packages'].find { |p| File.basename(p['file']) == 'furniture-stool.json' }
+          raise 'пакет tables/stool не в каталоге' if entry.nil?
+          raise 'пакет невалиден' unless entry['valid']
+          raise "интерфейс табурета: #{entry['inputs'].length}" unless entry['inputs'].length == 5
+
+          imported = api.dispatch('import_group', { 'path' => entry['file'] })
+          raise "import_group: #{imported['message'] || imported['error']}" unless imported['ok']
+          stool_id = imported['imported'].first['id']
+          raise "ожидан id из файла: #{stool_id}" unless stool_id == 'furniture-stool'
+
+          # Нода группы в рабочий граф: 4 ножки + сиденье -> one output.
+          grp = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.group',
+                                           'params' => { 'group' => stool_id } })
+          raise 'add_node группы не прошёл' unless grp['ok']
+          grp_node = grp['graph']['nodes'].find { |n| n['type'] == 'gn.group' && n['params']['group'] == stool_id }
+          raise 'нода группы не найдена в графе' if grp_node.nil?
+          api.dispatch('unlink', { 'graph' => SCRATCH, 'node' => 'out', 'port' => 'geometry' })
+          linked = api.dispatch('link', { 'graph' => SCRATCH,
+                                          'from' => { 'node' => grp_node['id'], 'port' => 'geometry' },
+                                          'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'связь с выходом не прошла' unless linked['ok']
+
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply: #{applied['report'].inspect}" unless applied['ok']
+          containers = managed_containers(model, SCRATCH)
+          faces = containers.sum { |c| c.entities.grep(Sketchup::Face).length }
+          # 5 боксов (сиденье + 4 ножки) = 30 граней; SketchUp склеивает
+          # компланарные стыки ножек с сиденьем — допускаем ±5 граней.
+          # Габарит 320x320x480 мм проверяется строго ниже.
+          raise "граней табурета: #{faces}" unless (30..35).cover?(faces)
+          bb = containers.first.bounds
+          dims = [GN.to_mm(bb.max.x - bb.min.x), GN.to_mm(bb.max.y - bb.min.y), GN.to_mm(bb.max.z - bb.min.z)].map { |v| v.round(1) }
+          raise "габарит: #{dims.inspect}" unless dims == [320.0, 320.0, 480.0]
+
+          # Правка входа группы через подграф меняет габарит.
+          inner = api.dispatch('set_param', { 'graph' => "group:#{stool_id}", 'node' => 'top',
+                                              'param' => 'size_z', 'value' => 80.0 })
+          raise 'set_param подграфа не прошёл' unless inner['ok']
+          tall = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise 'apply после правки не прошёл' unless tall['ok']
+          bb2 = managed_containers(model, SCRATCH).first.bounds
+          dims2 = [GN.to_mm(bb2.max.x - bb2.min.x), GN.to_mm(bb2.max.y - bb2.min.y), GN.to_mm(bb2.max.z - bb2.min.z)].map { |v| v.round(1) }
+          raise "габарит после правки: #{dims2.inspect}" unless dims2 == [320.0, 320.0, 520.0]
+
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => grp_node['id'] })
+          api.dispatch('unlink', { 'graph' => SCRATCH, 'node' => 'out', 'port' => 'geometry' })
+          restored = api.dispatch('link', { 'graph' => SCRATCH,
+                                            'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                            'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          raise 'связь grid->out не восстановлена' unless restored['ok']
+          cleared = api.dispatch('clear_output', { 'graph' => SCRATCH })
+          raise 'clear_output не прошёл' unless cleared['ok']
+          removed = api.dispatch('remove_group', { 'group' => stool_id })
+          raise 'remove_group не прошёл' unless removed['ok']
+
+          { 'stool_id' => stool_id, 'faces' => faces, 'bbox_mm' => dims, 'bbox_tall_mm' => dims2 }
+        end
+
         check(results, '14_один_шаг_undo_на_apply') do
           api.dispatch('apply', { 'graph' => SCRATCH })
           before = managed_containers(model, SCRATCH).map(&:entityID)

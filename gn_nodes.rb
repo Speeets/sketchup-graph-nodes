@@ -38,6 +38,7 @@ end
   nodes/point_nodes
   nodes/math_nodes
   nodes/instance_nodes
+  nodes/geometry_nodes
   nodes/mask_nodes
   nodes/output_nodes
   nodes/group_nodes

@@ -331,6 +331,52 @@ module GN
           skip_info.merge('noise_delta' => delta, 'kept' => native_inv.length, 'mode' => 'fiddle-c++')
         end
 
+        check(results, '10f_примитивы_мебели') do
+          # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
+          # (12 боковых + 2 крышки); габарит в мм детерминирован.
+          graph = Graph.new(id: 't-solid', name: 't-solid')
+          graph.add_node('gn.primitives.cylinder', id: 'cyl',
+                         params: { 'radius' => 25.0, 'height' => 440.0, 'segments' => 12, 'origin' => [100, 0, 0] })
+          graph.add_node('gn.input.box', id: 'box',
+                         params: { 'size_x' => 300.0, 'size_y' => 300.0, 'size_z' => 30.0, 'origin' => [0, 0, 440] })
+          graph.add_node('gn.geometry.join', id: 'join')
+          graph.add_node('gn.output.debug', id: 'dbg')
+          graph.link('cyl', 'geometry', 'join', 'a')
+          graph.link('box', 'geometry', 'join', 'b')
+          graph.link('join', 'geometry', 'dbg', 'geometry')
+          run = Run.new(graph, model, dry: true)
+          cyl = run.node_outputs(graph.nodes['cyl'])['geometry']
+          raise "cylinder points: #{cyl.points.length}" unless cyl.points.length == 26
+          raise "cylinder faces: #{cyl.faces.length}"    unless cyl.faces.length == 14
+
+          outputs = run.node_outputs(graph.nodes['join'])
+          geometry = outputs['geometry']
+          raise "join faces: #{geometry.faces.length}"   unless geometry.faces.length == 20
+          raise "join points: #{geometry.points.length}" unless geometry.points.length == 34
+
+          summary = geometry.summary
+          bb = summary['bbox_mm']
+          raise "габарит min: #{bb['min']}" unless bb['min'].map { |v| v.round(3) } == [0.0, -25.0, 0.0]
+          raise "габарит max: #{bb['max']}" unless bb['max'].map { |v| v.round(3) } == [300.0, 300.0, 470.0]
+
+          # Смешанный домен (экземпляры + точки) отклонён явной ошибкой.
+          ensure_brick_definition(model)
+          mixed = Graph.new(id: 't-join-mixed', name: 't-join-mixed')
+          mixed.add_node('gn.points.grid', id: 'grid')
+          mixed.add_node('gn.instances.on_points', id: 'inst', params: { 'instance' => BRICK })
+          mixed.add_node('gn.input.box', id: 'box')
+          mixed.add_node('gn.geometry.join', id: 'join')
+          mixed.link('grid', 'geometry', 'inst', 'points')
+          mixed.link('inst', 'geometry', 'join', 'a')
+          mixed.link('box', 'geometry', 'join', 'b')
+          report = GN::Evaluator.rebuild(mixed, model: model)
+          raise 'смешанный Join не отклонён' if report['ok']
+          raise "ожидался NodeError, получен #{report['error']}" unless report['error'] == 'NodeError'
+
+          { 'cyl_points' => 26, 'join_faces' => geometry.faces.length,
+            'bbox_mm' => [bb['min'], bb['max']], 'mixed_rejected' => true }
+        end
+
         check(results, '11_цикл_в_графе') do
           cyclic = Graph.new(id: 't-cycle', name: 't-cycle')
           cyclic.add_node('gn.geometry.transform', id: 'tr_a')
