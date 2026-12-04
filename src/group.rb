@@ -92,10 +92,32 @@ module GN
       }
     end
 
+    # Транзитивные зависимости подграфа: если внутри есть Selection/Component
+    # или вложенная группа с такими нодами, внешний Group тоже зависит от модели.
+    def model_dependent?(seen = {})
+      return false if seen[@id]
+
+      seen[@id] = true
+      @graph.nodes.values.any? do |node|
+        node.is_a?(GN::Nodes::GroupNode) ? node.model_dependent?(seen) : node.model_dependent?
+      end
+    end
+
+    def side_effects?(seen = {})
+      return false if seen[@id]
+
+      seen[@id] = true
+      @graph.nodes.values.any? do |node|
+        node.is_a?(GN::Nodes::GroupNode) ? node.side_effects?(seen) : node.side_effects?
+      end
+    end
+
     # Отпечаток интерфейса и подграфа: правка внутри группы меняет подпись
-    # внешнего Group-нода и сбрасывает его кэш.
+    # внешнего Group-нода и сбрасывает его кэш. Ревизии вложенных групп входят
+    # отдельно, иначе правка второго уровня была бы незаметна.
     def revision
-      payload = ::JSON.generate([@id, @name, @inputs, @outputs, @graph.to_h])
+      nested = @graph.nodes.values.map { |node| node.cache_revision(nil) }
+      payload = ::JSON.generate([@id, @name, @inputs, @outputs, @graph.to_h, nested])
       GN::Native.fnv1a(payload).to_s(16)
     end
 

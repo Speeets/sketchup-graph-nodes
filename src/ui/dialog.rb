@@ -92,7 +92,7 @@ module GN
                      # Страница спросила, кто по ту сторону моста: надёжнее,
                      # чем слать boot до окончания загрузки CEF.
                      { 'ok' => true, 'version' => GN::VERSION, 'su' => Sketchup.version.to_s,
-                       'bridge' => CALLBACK, 'ui_dir' => UI_DIR }
+                       'bridge' => CALLBACK, 'ui_dir' => UI_DIR, 'paths' => path_payload }
                    elsif data['cmd'].to_s == 'dom_report'
                      @dom_reports ||= []
                      @dom_reports = @dom_reports.last(9)
@@ -158,10 +158,22 @@ module GN
           )
           dialog.set_file(HTML)
           dialog.add_action_callback(CALLBACK) { |_ctx, payload| handle(payload) }
-          dialog.set_can_close { true }
+          dialog.set_can_close do
+            GN::Preview.unregister
+            @closed = true
+            @dialog = nil
+            true
+          end
           @dialog  = dialog
           @closed  = false
           dialog
+        end
+
+        def path_payload
+          {
+            'examples' => File.join(GN::ROOT, 'examples'),
+            'exports'  => File.join(GN::ROOT, 'tmp', 'exports')
+          }
         end
 
         def push_boot(dialog)
@@ -169,7 +181,8 @@ module GN
             'bridge' => CALLBACK,
             'version' => GN::VERSION,
             'su' => Sketchup.version.to_s,
-            'ui_dir' => UI_DIR
+            'ui_dir' => UI_DIR,
+            'paths' => path_payload
           }
           execute("GNBridge.boot(#{JSON.generate(payload)});")
         rescue StandardError => e

@@ -32,6 +32,9 @@ module GN
         name     = "GraphNodes #{graph_id}" if name.strip.empty?
 
         if geometry.empty?
+          # При переходе «непусто → пусто» прежний контейнер не должен
+          # оставаться в модели. Dry-run ничего не удаляет.
+          GN::Builder.erase_previous(ctx.model, graph_id, @id) unless ctx.dry_run?
           return {
             'status'   => "нода #{@id}: входная геометрия пуста — контейнер не создан",
             'geometry' => geometry

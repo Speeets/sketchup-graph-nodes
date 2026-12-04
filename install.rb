@@ -3,8 +3,9 @@
 # Установка GraphNodes без копирования папки.
 #
 # Запуск из Ruby Console SketchUp:
-#   load 'D:/test/gn_nodes/install.rb'      # поставить бутстрап в Plugins
-#   load 'D:/test/gn_nodes/install.rb', :uninstall  # убрать бутстрап
+#   load 'D:/test/gn_nodes/install.rb'       # поставить бутстрап в Plugins
+#   GN::Install.uninstall                   # убрать бутстрап
+#   GN::Install.status                      # проверить установку
 #
 # Бутстрап — один маленький .rb в папке Plugins, который грузит
 # D:/test/gn_nodes/gn_nodes.rb. Исходники остаются здесь, SketchUp
@@ -27,7 +28,7 @@ module GN
       path = File.join(dir, BOOTSTRAP_NAME)
       File.binwrite(path, <<~RUBY)
         # GraphNodes — бутстрап. Исходники: #{SOURCE}
-        # Удаляется строкой: load '#{File.expand_path('install.rb', __dir__)}'
+        # Удаление: GN::Install.uninstall (после загрузки install.rb)
         begin
           load '#{SOURCE.gsub('\\', '/')}'
         rescue StandardError => e
@@ -52,6 +53,8 @@ module GN
 end
 
 mode = defined?($_gn_install_mode) ? $_gn_install_mode : (ARGV[0] rescue nil)
+# Второй аргумент load(path, wrap) — не режим: для uninstall вызывается явный
+# GN::Install.uninstall, а переменная оставлена для обратной совместимости.
 result = (mode.to_s == 'uninstall') ? GN::Install.uninstall : GN::Install.install
 puts "GraphNodes install: #{result.inspect}"
 GN::Install.status.each { |key, value| puts "  #{key}: #{value}" }

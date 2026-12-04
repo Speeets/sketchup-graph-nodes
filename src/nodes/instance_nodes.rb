@@ -176,16 +176,37 @@ module GN
             GN::Builder.read_entities(inst.definition.entities, Geom::Transformation.new, per, 0)
             per
           end
-
-          offset = result.points.length
-          matrix = inst.transformation.to_a
-          bag.points.each { |point| result.add_point(GN.transform_point(matrix, point)) }
-          bag.faces.each { |loop| result.faces << loop.map { |index| offset + index } }
-          bag.edges.each { |(a, b)| result.edges << [offset + a, offset + b] }
+          append_realized(result, bag, inst.transformation, depth, cache, {})
         end
         result.notes << 'realize: вершины экземпляров объединяются уже средствами SketchUp при записи'
 
         { 'geometry' => result }
+      end
+
+      private
+
+      # Рекурсивно раскрывает ComponentInstance внутри определений. Группы уже
+      # развёрнуты Builder.read_entities; max_depth ограничивает именно вложенные
+      # компоненты, seen защищает от циклических определений.
+      def append_realized(result, bag, matrix, depth, cache, seen)
+        offset = result.points.length
+        bag.points.each { |point| result.add_point(GN.transform_point(matrix.to_a, point)) }
+        bag.faces.each { |loop| result.faces << loop.map { |index| offset + index } }
+        bag.edges.each { |(a, b)| result.edges << [offset + a, offset + b] }
+        return if depth <= 0
+
+        bag.instances.each do |inst|
+          definition = inst.definition
+          next if definition.nil? || seen[definition]
+
+          child = cache[definition] ||= begin
+            per = GN::Geometry.new
+            GN::Builder.read_entities(definition.entities, Geom::Transformation.new, per, 0)
+            per
+          end
+          append_realized(result, child, matrix * inst.transformation, depth - 1,
+                          cache, seen.merge(definition => true))
+        end
       end
     end
   end

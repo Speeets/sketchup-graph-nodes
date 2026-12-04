@@ -26,17 +26,26 @@
   };
   var LINK_DEFAULT = '#4a9eda';
 
+  /* Blender-подобные акценты шапок по назначению ноды. */
+  var CATEGORY_COLORS = {
+    'Вход': '#d9a13b', 'Точки': '#4a9eda', 'Математика': '#a678d6',
+    'Геометрия': '#3fa06a', 'Экземпляры': '#54b7a6', 'Группы': '#d47fb0',
+    'Выход': '#d95c4a', 'Утилиты': '#8b96a3'
+  };
+  function categoryColor(category) { return CATEGORY_COLORS[category] || '#5d6a78'; }
+
   /* JS-зеркало Graph#compatible? из Ruby: какие widening-приведения
      разрешены — для подсветки «куда тянуть» при drag связи. */
-  var COERCE = {
-    int: ['float'],
-    float: ['int', 'field_float', 'vector'],
-    length_mm: ['float'],
+  var COERCE = window.GN_COERCE || {
+    int: ['float', 'field_float'],
+    float: ['int', 'field_float', 'vector', 'vector_mm'],
     vector: ['field_vector'],
     vector_mm: ['field_vector', 'vector'],
     bool: ['field_bool'],
     field_bool: ['bool'],
-    geometry: ['component']
+    geometry: ['component'],
+    points: ['geometry'],
+    mesh: ['geometry']
   };
 
   function jsCompatible(from, to) {
@@ -91,6 +100,17 @@
     return false;
   };
 
+  window.addEventListener('unhandledrejection', function (ev) {
+    try {
+      var reason = ev.reason || {};
+      Bridge.send('client_error', {
+        message: 'unhandledrejection: ' + String(reason.message || reason),
+        where: 'promise',
+        stack: reason.stack ? String(reason.stack).slice(0, 600) : ''
+      });
+    } catch (ignored) { /* мост ещё не готов */ }
+  });
+
   /* ---------------- mock-режим для браузера ---------------- */
 
   var Mock = {
@@ -128,7 +148,8 @@
     crumbs: {}, catalog: null,
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null,
-    sel: {}, marquee: null, collapsed: {}, advanced: {}, minimap: null
+    sel: {}, marquee: null, collapsed: {}, advanced: {}, minimap: null,
+    search: null, paths: {}, views: {}
   };
 
   function el(id) { return document.getElementById(id); }
@@ -157,6 +178,12 @@
     for (var i = 0; i < g.nodes.length; i++) { if (g.nodes[i].id === id) { return g.nodes[i]; } }
     return null;
   }
+  function selectedIds(g) {
+    if (!g) { return []; }
+    var ids = [];
+    g.nodes.forEach(function (n) { if (state.sel[n.id] === true) { ids.push(n.id); } });
+    return ids;
+  }
   function linkInto(g, nodeId, port) {
     for (var i = 0; i < g.links.length; i++) {
       if (g.links[i].to.node === nodeId && g.links[i].to.port === port) { return g.links[i]; }
@@ -179,7 +206,18 @@
     var box = el('problems');
     if (!state.problems.length) { box.className = 'hidden'; return; }
     box.className = '';
-    box.innerHTML = '<h4>Проблемы графа</h4><ul><li>' + state.problems.join('</li><li>') + '</li></ul>';
+    // ID нод и подписи приходят из JSON: только textContent, никакого HTML.
+    box.textContent = '';
+    var title = document.createElement('h4');
+    title.textContent = 'Проблемы графа';
+    var list = document.createElement('ul');
+    state.problems.forEach(function (problem) {
+      var item = document.createElement('li');
+      item.textContent = String(problem);
+      list.appendChild(item);
+    });
+    box.appendChild(title);
+    box.appendChild(list);
   }
 
   /* ---------------- команды ---------------- */
@@ -203,6 +241,7 @@
       } else {
         render();
       }
+      if (res.ok) { scheduleSave(cmd); }
       return res;
     }).catch(function (err) {
       toast('Ошибка вызова ' + cmd + ': ' + err.message, 'err');
@@ -210,9 +249,36 @@
     });
   }
 
+  function ensureOk(res) {
+    if (!res || res.ok === false) {
+      throw new Error((res && (res.message || res.unknown)) || 'команда не выполнена');
+    }
+    return res;
+  }
+
+  /* Blender привычно сохраняет рабочее состояние: правки графа не должны
+     зависеть от отдельного «Сохранить». Для уже персистящихся команд
+     повторный save дешёвый, для drag серия схлопывается debounce. */
+  var AUTOSAVE = {
+    add_node: true, remove_node: true, move_node: true, link: true, unlink: true,
+    set_param: true, rename_graph: true, update_group: true, new_graph: true,
+    duplicate_graph: true
+  };
+  var saveTimer = null;
+  function scheduleSave(cmd) {
+    if (!AUTOSAVE[cmd]) { return; }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      Bridge.send('save', {}).catch(function () { /* следующая правка повторит */ });
+    }, 450);
+  }
+
   function replaceGraph(g) {
-    for (var i = 0; i < state.graphs.length; i++) { if (state.graphs[i].id === g.id) { state.graphs[i] = g; return; } }
-    state.graphs.push(g);
+    var found = false;
+    for (var i = 0; i < state.graphs.length; i++) {
+      if (state.graphs[i].id === g.id) { state.graphs[i] = g; found = true; break; }
+    }
+    if (!found) { state.graphs.push(g); }
     state.active = g.id;
     renderGraphSelect();
   }
@@ -231,7 +297,37 @@
   function openGroup(parentId, groupId) {
     var gid = 'group:' + groupId;
     state.crumbs[gid] = parentId;
-    call('graph', { graph: gid });
+    call('graph', { graph: gid }).then(function (res) {
+      if (res.ok) { activateGraph(gid); }
+    });
+  }
+
+  /* Единая точка смены графа: имя, crumb, camera и transient-состояния не
+     переезжают в другой граф. Выделение и начатая связь не действуют между графами. */
+  function activateGraph(id) {
+    if (!id) { return; }
+    if (state.active && state.active !== id) {
+      state.views[state.active] = { x: state.view.x, y: state.view.y, k: state.view.k };
+    }
+    state.active = id;
+    state.sel = {};
+    state.linkDraft = null;
+    state.drag = null;
+    state.pan = null;
+    state.marquee = null;
+    closeNodeSearch();
+    clearCompatible();
+    showProblems([]);
+    renderGraphSelect();
+    var saved = state.views[id];
+    if (saved) {
+      state.view = { x: saved.x, y: saved.y, k: saved.k };
+      el('canvas').style.backgroundPosition = state.view.x + 'px ' + state.view.y + 'px';
+      el('canvas').style.backgroundSize = (26 * state.view.k) + 'px ' + (26 * state.view.k) + 'px';
+      render();
+    } else {
+      fitIfNeeded();
+    }
   }
 
   /* ---------------- отрисовка ---------------- */
@@ -241,7 +337,11 @@
     var nodesLayer = el('nodes');
     nodesLayer.innerHTML = '';
     el('links').innerHTML = '';
-    if (!g) { return; }
+    if (!g) {
+      renderGhost();
+      renderMinimap(null);
+      return;
+    }
 
     g.nodes.forEach(function (node, index) { renderNode(g, node, nodesLayer, index); });
     g.links.forEach(function (link) { renderLink(link); });
@@ -271,6 +371,8 @@
       (state.collapsed[node.id] ? ' collapsed' : '') +
       (state.advanced[node.id] ? ' show-adv' : '');
     box.dataset.node = node.id;
+    box.dataset.category = t.category || '';
+    box.style.setProperty('--node-accent', categoryColor(t.category));
     box.style.left = (node.position[0] * state.view.k + state.view.x) + 'px';
     box.style.top = (node.position[1] * state.view.k + state.view.y) + 'px';
     box.style.width = NODE_W + 'px';
@@ -371,6 +473,15 @@
     return row;
   }
 
+  function normalizePortNumber(port, value) {
+    var number = Number(value);
+    if (!isFinite(number)) { return null; }
+    if (port.type === 'int') { number = Math.round(number); }
+    if (port.min !== undefined && port.min !== null) { number = Math.max(Number(port.min), number); }
+    if (port.max !== undefined && port.max !== null) { number = Math.min(Number(port.max), number); }
+    return number;
+  }
+
   function renderEditor(g, node, port) {
     var wrap = document.createElement('span');
     wrap.className = 'editor';
@@ -418,7 +529,9 @@
         var num = document.createElement('input');
         num.type = 'number';
         num.className = 'num';
-        num.step = 'any';
+        num.step = String(port.step || (port.type === 'int' ? 1 : 'any'));
+        num.min = String(port.min);
+        num.max = String(port.max);
         num.value = numValue;
 
         slider.addEventListener('input', function () {
@@ -430,8 +543,10 @@
           commitNow(g, node, port.name, Number(slider.value));
         });
         num.addEventListener('change', function () {
-          var typed = Number(num.value);
+          var typed = normalizePortNumber(port, num.value);
+          if (typed === null) { toast('Нужно конечное число', 'err'); num.value = numValue; return; }
           slider.value = typed;
+          num.value = typed;
           commitNow(g, node, port.name, typed);
         });
 
@@ -445,7 +560,12 @@
       numField.step = 'any';
       numField.value = numValue;
       if (port.type === 'field_float') { numField.title = 'константа поля; подключите ноду поля для вариаций'; }
-      numField.addEventListener('change', function () { commit(g, node, port.name, Number(numField.value)); });
+      numField.addEventListener('change', function () {
+        var typed = normalizePortNumber(port, numField.value);
+        if (typed === null) { toast('Нужно конечное число', 'err'); return; }
+        numField.value = typed;
+        commit(g, node, port.name, typed);
+      });
       wrap.appendChild(numField);
       return wrap;
     }
@@ -469,7 +589,7 @@
 
   var commitTimer = {};
   function commit(g, node, param, value) {
-    var key = node.id + ':' + param;
+    var key = g.id + ':' + node.id + ':' + param;
     commitTimer[key] = value;
     clearTimeout(commitTimer[key + '_t']);
     commitTimer[key + '_t'] = setTimeout(function () {
@@ -521,7 +641,9 @@
     node.params = node.params || {};
     node.params[param] = value;
     call('set_param', { graph: g.id, node: node.id, param: param, value: value })
+      .then(ensureOk)
       .then(function () { return call('apply', { graph: g.id }); })
+      .then(ensureOk)
       .then(function () { return Bridge.send('hide_preview', {}); })
       .catch(function () { /* ошибки уже показаны в call() */ });
   }
@@ -530,11 +652,59 @@
     var from = portRect(link.from.node, link.from.port, 'out');
     var to = portRect(link.to.node, link.to.port, 'in');
     if (!from || !to) { return; }
+    var d = bezier(from, to);
     var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', bezier(from, to));
+    path.setAttribute('d', d);
     path.setAttribute('class', 'link-path');
     path.setAttribute('stroke', colorFor(link));
     el('links').appendChild(path);
+
+    /* Blender-провод интерактивен: Alt+клик вставляет Reroute, ПКМ удаляет
+       связь. Тонкая видимая линия остаётся pointer-events:none, широкая
+       прозрачная копия служит только зоной попадания. */
+    var hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    hit.setAttribute('d', d);
+    hit.setAttribute('class', 'link-hit');
+    hit.setAttribute('stroke', 'transparent');
+    var title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.textContent = 'Alt+клик — вставить Reroute · ПКМ — отсоединить';
+    hit.appendChild(title);
+    hit.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      call('unlink', { graph: graph().id, node: link.to.node, port: link.to.port });
+    });
+    hit.addEventListener('click', function (ev) {
+      if (!ev.altKey) { return; }
+      ev.preventDefault();
+      ev.stopPropagation();
+      insertReroute(link, ev);
+    });
+    el('links').appendChild(hit);
+  }
+
+  function insertReroute(link, ev) {
+    var g = graph();
+    if (!g) { return; }
+    var host = el('canvas-wrap').getBoundingClientRect();
+    var x = Math.round((ev.clientX - host.left - state.view.x) / state.view.k);
+    var y = Math.round((ev.clientY - host.top - state.view.y) / state.view.k);
+    var before = {};
+    g.nodes.forEach(function (n) { before[n.id] = true; });
+    call('add_node', { graph: g.id, type: 'gn.utility.reroute', x: x, y: y }).then(ensureOk).then(function (res) {
+      var added = null;
+      (res.graph.nodes || []).forEach(function (n) { if (!before[n.id]) { added = n.id; } });
+      if (!added) { throw new Error('Reroute не создан'); }
+      return call('link', {
+        graph: g.id, from: { node: link.from.node, port: link.from.port },
+        to: { node: added, port: 'value' }
+      }).then(ensureOk).then(function () {
+        return call('link', {
+          graph: g.id, from: { node: added, port: 'value' },
+          to: { node: link.to.node, port: link.to.port }
+        });
+      });
+    }).catch(function () { /* ошибка уже показана call() */ });
   }
 
   function portTypeOf(nodeId, portName, kind) {
@@ -556,15 +726,27 @@
   }
 
   function portRect(nodeId, portName, kind) {
-    var sel = '.node[data-node="' + nodeId + '"] .port[data-port="' + portName + '"][data-kind="' + kind + '"]';
-    var node = document.querySelector(sel);
+    // ID из импортированного JSON может содержать кавычки/скобки: не
+    // интерполируем его в CSS selector, сравниваем dataset напрямую.
+    var rows = document.querySelectorAll('.node .port');
+    var node = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.node === nodeId && rows[i].dataset.port === portName && rows[i].dataset.kind === kind) {
+        node = rows[i];
+        break;
+      }
+    }
     if (!node) { return null; }
     var dot = node.querySelector('.dot');
     var rect = (dot || node).getBoundingClientRect();
     var host = el('canvas-wrap').getBoundingClientRect();
     if (!rect.width && !rect.height) {
       // Свёрнутая нода: порт скрыт, якорь связи — край шапки карточки.
-      var box = document.querySelector('.node[data-node="' + nodeId + '"]');
+      var box = null;
+      var boxes = document.querySelectorAll('.node');
+      for (var j = 0; j < boxes.length; j++) {
+        if (boxes[j].dataset.node === nodeId) { box = boxes[j]; break; }
+      }
       if (!box) { return null; }
       var br = box.getBoundingClientRect();
       return { x: (kind === 'in' ? br.left : br.right) - host.left, y: br.top + HEAD_H * state.view.k / 2 - host.top };
@@ -582,7 +764,11 @@
     svg.innerHTML = '';
     if (!state.linkDraft) { return; }
     var from = portRect(state.linkDraft.node, state.linkDraft.port, 'out');
-    if (!from) { from = { x: state.linkDraft.x, y: state.linkDraft.y }; }
+    if (!from) {
+      state.linkDraft = null;
+      clearCompatible();
+      return;
+    }
     var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('id', 'ghost-path');
     path.setAttribute('d', bezier(from, { x: state.linkDraft.mx, y: state.linkDraft.my }));
@@ -629,13 +815,19 @@
     var vx = -state.view.x / state.view.k;
     var vy = -state.view.y / state.view.k;
     var vr = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    vr.setAttribute('x', vx * k + ox);
-    vr.setAttribute('y', vy * k + oy);
-    vr.setAttribute('width', (host.width / state.view.k) * k);
-    vr.setAttribute('height', (host.height / state.view.k) * k);
+    var left = Math.max(0, Math.min(MINI_W, vx * k + ox));
+    var top = Math.max(0, Math.min(MINI_H, vy * k + oy));
+    var right = Math.max(0, Math.min(MINI_W, (vx + host.width / state.view.k) * k + ox));
+    var bottom = Math.max(0, Math.min(MINI_H, (vy + host.height / state.view.k) * k + oy));
+    vr.setAttribute('x', left);
+    vr.setAttribute('y', top);
+    vr.setAttribute('width', Math.max(0, right - left));
+    vr.setAttribute('height', Math.max(0, bottom - top));
     vr.setAttribute('class', 'mini-view');
     svg.appendChild(vr);
   }
+
+  window.addEventListener('resize', function () { renderMinimap(graph()); });
 
   el('minimap').addEventListener('mousedown', function (ev) {
     var m = state.minimap;
@@ -682,7 +874,7 @@
     var spanX = Math.max(1, maxX - minX);
     var spanY = Math.max(1, maxY - minY);
     var k = Math.min((rect.width - pad * 2) / spanX, (rect.height - pad * 2) / spanY);
-    k = Math.max(0.3, Math.min(1.15, k));
+    k = Math.max(0.05, Math.min(1.15, k));
     state.view.k = k;
     state.view.x = (rect.width - spanX * k) / 2 - minX * k;
     state.view.y = (rect.height - spanY * k) / 2 - minY * k;
@@ -691,7 +883,60 @@
     render();
   }
 
+  /* ---------------- авто-раскладка ---------------- */
+
+  /* Слои по самой длинной цепочке входов: источники слева, выходы справа.
+     Цикл не уронит раскладку — visiting обрывает рекурсию. */
+  function autoLayout() {
+    var g = graph();
+    if (!g || !g.nodes.length) { return; }
+    var incoming = {}, outgoing = {}, memo = {}, visiting = {}, columns = {};
+    g.nodes.forEach(function (n) { incoming[n.id] = []; outgoing[n.id] = []; });
+    g.links.forEach(function (link) {
+      if (link.from.node === link.to.node) { return; }
+      if (!incoming[link.to.node] || !outgoing[link.from.node]) { return; }
+      incoming[link.to.node].push(link.from.node);
+      outgoing[link.from.node].push(link.to.node);
+    });
+    function depth(id) {
+      if (memo[id] !== undefined) { return memo[id]; }
+      if (visiting[id]) { return 0; }
+      visiting[id] = true;
+      var d = 0;
+      incoming[id].forEach(function (src) { d = Math.max(d, depth(src) + 1); });
+      delete visiting[id];
+      memo[id] = d;
+      return d;
+    }
+    g.nodes.forEach(function (n) {
+      var d = depth(n.id);
+      (columns[d] = columns[d] || []).push(n);
+    });
+    var x = 0;
+    Object.keys(columns).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (key) {
+      var y = 0;
+      columns[key].sort(function (a, b) { return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0); });
+      columns[key].forEach(function (n) {
+        n.position = [x, y];
+        y += portLayout(n).height + 36;
+      });
+      x += NODE_W + 90;
+    });
+    g.nodes.forEach(function (n) {
+      call('move_node', { graph: g.id, node: n.id, x: n.position[0], y: n.position[1] });
+    });
+    fitView();
+    toast('Ноды разложены по потоку слева направо', 'ok');
+  }
+
   /* ---------------- взаимодействия ---------------- */
+
+  var renderQueued = false;
+  function scheduleRender() {
+    if (renderQueued) { return; }
+    renderQueued = true;
+    requestAnimationFrame(function () { renderQueued = false; render(); });
+  }
 
   function onPortDown(ev, nodeId, port, kind) {
     ev.preventDefault();
@@ -731,6 +976,10 @@
     var draft = state.linkDraft;
     state.linkDraft = null;
     clearCompatible();
+    if (draft.node === nodeId) {
+      toast('Нода не может ссылаться сама на себя', 'err');
+      return;
+    }
     call('link', { graph: g.id, from: { node: draft.node, port: draft.port }, to: { node: nodeId, port: portName } });
   }
 
@@ -744,7 +993,7 @@
     ev.preventDefault();
     var additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
     if (additive) {
-      state.sel[node.id] = !state.sel[node.id];
+      if (state.sel[node.id]) { delete state.sel[node.id]; } else { state.sel[node.id] = true; }
     } else if (!state.sel[node.id]) {
       state.sel = {};
       state.sel[node.id] = true;
@@ -754,7 +1003,7 @@
     g.nodes.forEach(function (n) {
       if (state.sel[n.id]) { items.push({ node: n, ox: n.position[0], oy: n.position[1] }); }
     });
-    state.drag = { items: items, sx: ev.clientX, sy: ev.clientY };
+    state.drag = { items: items, sx: ev.clientX, sy: ev.clientY, moved: false };
     document.body.classList.add('dragging');
     // Без render(): пересоздание DOM между mousedown и mouseup съедало
     // click у крестика; подсветку выделения правим точечно через classList.
@@ -778,17 +1027,21 @@
       paintMarquee();
     }
     if (state.drag) {
+      if (!state.drag.moved && Math.abs(ev.clientX - state.drag.sx) + Math.abs(ev.clientY - state.drag.sy) < 4) {
+        return;
+      }
+      state.drag.moved = true;
       var dx = (ev.clientX - state.drag.sx) / state.view.k;
       var dy = (ev.clientY - state.drag.sy) / state.view.k;
       state.drag.items.forEach(function (item) {
         item.node.position = [Math.round(item.ox + dx), Math.round(item.oy + dy)];
       });
-      render();
+      scheduleRender();
     } else if (state.pan) {
       state.view.x = state.pan.ox + (ev.clientX - state.pan.sx);
       state.view.y = state.pan.oy + (ev.clientY - state.pan.sy);
       el('canvas').style.backgroundPosition = state.view.x + 'px ' + state.view.y + 'px';
-      render();
+      scheduleRender();
     }
   });
 
@@ -806,14 +1059,29 @@
       finishMarquee();
     }
     if (state.drag) {
-      var g = graph();
-      state.drag.items.forEach(function (item) {
-        call('move_node', { graph: g.id, node: item.node.id, x: item.node.position[0], y: item.node.position[1] });
-      });
+      if (state.drag.moved) {
+        var g = graph();
+        state.drag.items.forEach(function (item) {
+          call('move_node', { graph: g.id, node: item.node.id, x: item.node.position[0], y: item.node.position[1] });
+        });
+      }
       state.drag = null;
     }
     state.pan = null;
+    document.body.classList.remove('dragging');
     el('canvas').classList.remove('panning');
+  });
+
+  window.addEventListener('blur', function () {
+    state.drag = null;
+    state.pan = null;
+    state.marquee = null;
+    state.linkDraft = null;
+    document.body.classList.remove('dragging');
+    el('canvas').classList.remove('panning');
+    el('marquee').classList.add('hidden');
+    clearCompatible();
+    renderGhost();
   });
 
   /* Рамка выделения: Shift + тяга по пустому месту. Обычная тяга — pan. */
@@ -850,26 +1118,67 @@
     render();
   }
 
+  function isTypingTarget(target) {
+    var tag = target && target.tagName ? target.tagName : '';
+    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  }
+
   document.addEventListener('keydown', function (ev) {
+    var ctrl = ev.ctrlKey || ev.metaKey;
+    if (ctrl && ev.code === 'KeyS') {
+      ev.preventDefault();
+      call('save', {});
+      return;
+    }
     if (ev.key === 'Escape') {
+      if (state.search) { closeNodeSearch(); return; }
       state.linkDraft = null;
       state.sel = {};
       clearCompatible();
       renderGhost();
       render();
+      return;
     }
+    if (isTypingTarget(ev.target)) { return; }
+
+    if (ctrl && ev.code === 'KeyA') {
+      ev.preventDefault();
+      var all = graph();
+      if (all) {
+        state.sel = {};
+        all.nodes.forEach(function (n) { state.sel[n.id] = true; });
+        render();
+      }
+      return;
+    }
+    if (ctrl && ev.code === 'KeyG') {
+      ev.preventDefault();
+      var selected = selectedIds(graph());
+      if (!selected.length) { toast('Выделите ноды для группы: Ctrl+A или рамка', 'err'); return; }
+      call('create_group', { graph: state.active, nodes: selected });
+      state.sel = {};
+      return;
+    }
+    if (ctrl && ev.code === 'KeyL') { ev.preventDefault(); autoLayout(); return; }
+    if (ev.shiftKey && !ctrl && ev.code === 'KeyA') {
+      ev.preventDefault();
+      openNodeSearch();
+      return;
+    }
+    if (ev.code === 'KeyF' || ev.key === 'Home') { ev.preventDefault(); fitView(); return; }
+
     // Del/Backspace вне поля ввода — удалить выделенные ноды.
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && Object.keys(state.sel).length) {
-      var tag = ev.target && ev.target.tagName ? ev.target.tagName : '';
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') { return; }
+    if (ev.key === 'Delete' || ev.key === 'Backspace') {
       var g = graph();
-      if (!g) { return; }
-      Object.keys(state.sel).forEach(function (id) { call('remove_node', { graph: g.id, node: id }); });
+      var ids = selectedIds(g);
+      if (!g || !ids.length) { return; }
+      ids.forEach(function (id) { call('remove_node', { graph: g.id, node: id }); });
       state.sel = {};
     }
   });
 
   el('canvas').addEventListener('mousedown', function (ev) {
+    if (state.search) { closeNodeSearch(); }
     if (ev.target.closest && ev.target.closest('.node')) { return; }
     if (state.linkDraft) { state.linkDraft = null; clearCompatible(); renderGhost(); return; }
     if (ev.shiftKey) {
@@ -881,13 +1190,19 @@
     el('canvas').classList.add('panning');
   });
 
+  el('canvas').addEventListener('dblclick', function (ev) {
+    if (ev.target.closest && ev.target.closest('.node')) { return; }
+    ev.preventDefault();
+    openNodeSearch(ev.clientX, ev.clientY);
+  });
+
   el('canvas').addEventListener('wheel', function (ev) {
     ev.preventDefault();
     var host = el('canvas-wrap').getBoundingClientRect();
     var mx = ev.clientX - host.left;
     var my = ev.clientY - host.top;
     var factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
-    var next = Math.min(2.2, Math.max(0.25, state.view.k * factor));
+    var next = Math.min(2.2, Math.max(0.05, state.view.k * factor));
     var worldX = (mx - state.view.x) / state.view.k;
     var worldY = (my - state.view.y) / state.view.k;
     state.view.k = next;
@@ -897,6 +1212,111 @@
     el('canvas').style.backgroundSize = (26 * next) + 'px ' + (26 * next) + 'px';
     render();
   }, { passive: false });
+
+  /* ---------------- Blender Add Node: Shift+A / двойной клик ---------------- */
+
+  function closeNodeSearch() {
+    state.search = null;
+    el('node-search').classList.add('hidden');
+  }
+
+  function searchItems(filter) {
+    var query = (filter || '').toLowerCase();
+    var items = [];
+    state.types.forEach(function (t) {
+      var haystack = (t.label + ' ' + t.type + ' ' + t.category + ' ' + (t.aliases || []).join(' ')).toLowerCase();
+      if (!query || haystack.indexOf(query) >= 0) {
+        items.push({ type: t.type, label: t.label, category: t.category, description: t.description });
+      }
+    });
+    state.groups.forEach(function (group) {
+      var label = group.name || group.id;
+      if (query && (label + ' gn.group ' + group.id).toLowerCase().indexOf(query) < 0) { return; }
+      items.push({ type: 'gn.group', group: group.id, label: label, category: 'Группы' });
+    });
+    items.sort(function (a, b) {
+      var ac = a.category || '', bc = b.category || '';
+      if (ac !== bc) { return ac < bc ? -1 : 1; }
+      return a.label < b.label ? -1 : (a.label > b.label ? 1 : 0);
+    });
+    return items.slice(0, 80);
+  }
+
+  function renderNodeSearch() {
+    if (!state.search) { return; }
+    var items = searchItems(el('node-search-filter').value);
+    state.search.items = items;
+    state.search.index = Math.max(0, Math.min(state.search.index, items.length - 1));
+    var html = '';
+    items.forEach(function (item, index) {
+      html += '<div class="search-item' + (index === state.search.index ? ' active' : '') +
+        '" data-index="' + index + '" title="' + esc(item.description || item.type) + '">' +
+        '<span>' + esc(item.label) + '</span><span class="t">' + esc(item.category) + '</span></div>';
+    });
+    if (!items.length) { html = '<div class="search-empty">Ничего не найдено</div>'; }
+    el('node-search-list').innerHTML = html;
+    var active = el('node-search-list').querySelector('.search-item.active');
+    if (active && active.scrollIntoView) { active.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  function openNodeSearch(clientX, clientY) {
+    if (!graph()) { toast('Сначала создайте граф', 'err'); return; }
+    var host = el('canvas-wrap').getBoundingClientRect();
+    var x = clientX === undefined ? host.left + host.width / 2 : clientX;
+    var y = clientY === undefined ? host.top + host.height / 2 : clientY;
+    state.search = {
+      worldX: Math.round((x - host.left - state.view.x) / state.view.k),
+      worldY: Math.round((y - host.top - state.view.y) / state.view.k),
+      index: 0, items: []
+    };
+    var box = el('node-search');
+    box.classList.remove('hidden');
+    el('node-search-filter').value = '';
+    renderNodeSearch();
+    var left = Math.max(8, Math.min(x - host.left, host.width - box.offsetWidth - 8));
+    var top = Math.max(8, Math.min(y - host.top, host.height - box.offsetHeight - 8));
+    box.style.left = left + 'px';
+    box.style.top = top + 'px';
+    el('node-search-filter').focus();
+  }
+
+  function addSearchedNode(item) {
+    if (!state.search || !item) { return; }
+    var g = graph();
+    var x = state.search.worldX, y = state.search.worldY;
+    closeNodeSearch();
+    call('add_node', {
+      graph: g.id, type: item.type, x: x, y: y,
+      params: item.group ? { group: item.group } : {}
+    });
+  }
+
+  el('node-search-filter').addEventListener('input', function () {
+    if (state.search) { state.search.index = 0; }
+    renderNodeSearch();
+  });
+  el('node-search-filter').addEventListener('keydown', function (ev) {
+    if (!state.search) { return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); closeNodeSearch(); return; }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      state.search.index += ev.key === 'ArrowDown' ? 1 : -1;
+      var count = state.search.items.length;
+      if (count) { state.search.index = (state.search.index + count) % count; }
+      renderNodeSearch();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      addSearchedNode(state.search.items[state.search.index]);
+    }
+    ev.stopPropagation();
+  });
+  el('node-search-list').addEventListener('mousedown', function (ev) {
+    var row = ev.target.closest ? ev.target.closest('.search-item') : null;
+    if (!row || !state.search) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    addSearchedNode(state.search.items[Number(row.dataset.index)]);
+  });
 
   /* ---------------- палитра ---------------- */
 
@@ -999,19 +1419,13 @@
   }
 
   el('graph-select').addEventListener('change', function () {
-    state.active = el('graph-select').value;
-    showProblems([]);
-    fitIfNeeded();
+    activateGraph(el('graph-select').value);
   });
 
   el('btn-crumb').addEventListener('click', function () {
     var parent = state.active && state.crumbs[state.active];
     if (!parent) { return; }
-    state.active = parent;
-    showProblems([]);
-    fitIfNeeded();
-    renderGraphSelect();
-    render();
+    activateGraph(parent);
   });
 
   el('graph-name').addEventListener('change', function () {
@@ -1028,6 +1442,11 @@
     call('remove_graph', { graph: state.active });
   });
 
+  function pathFor(kind, name) {
+    var base = state.paths[kind] || (kind === 'examples' ? 'examples' : 'tmp/exports');
+    return base.replace(/[\/\\]+$/, '') + '/' + name;
+  }
+
   el('btn-apply').addEventListener('click', function () { call('apply', { graph: state.active }); });
   el('btn-preview').addEventListener('click', function () { call('preview', { graph: state.active }); });
   el('btn-hide-preview').addEventListener('click', function () { call('hide_preview', {}); });
@@ -1035,13 +1454,14 @@
   el('btn-save').addEventListener('click', function () { call('save', {}); });
   el('btn-reload').addEventListener('click', function () { call('reload', {}); });
   el('btn-fit').addEventListener('click', fitView);
+  el('btn-layout').addEventListener('click', autoLayout);
   el('btn-clear').addEventListener('click', function () { call('clear_output', { graph: state.active }); });
   el('btn-export').addEventListener('click', function () {
-    var path = el('path-input').value || 'D:/test/gn_nodes/examples/exported_graph.json';
+    var path = el('path-input').value || pathFor('exports', 'exported_graph.json');
     call('export', { graph: state.active, path: path });
   });
   el('btn-import').addEventListener('click', function () {
-    var path = el('path-input').value || 'D:/test/gn_nodes/examples/scatter_grid.json';
+    var path = el('path-input').value || pathFor('examples', 'scatter_grid.json');
     call('import', { path: path });
   });
   el('btn-export-group').addEventListener('click', function () {
@@ -1049,11 +1469,11 @@
       toast('Откройте группу двойным кликом по Group-ноде — тогда «группа → файл» сохранит её пакет', 'err');
       return;
     }
-    var path = el('path-input').value || 'D:/test/gn_nodes/examples/group_package.json';
+    var path = el('path-input').value || pathFor('exports', 'group_package.json');
     call('export_group', { group: state.active.slice(6), path: path });
   });
   el('btn-import-group').addEventListener('click', function () {
-    var path = el('path-input').value || 'D:/test/gn_nodes/examples/group_package.json';
+    var path = el('path-input').value || pathFor('examples', 'packages/example-grid.json');
     call('import_group', { path: path });
   });
 
@@ -1061,6 +1481,7 @@
 
   window.GNBridge.boot = function (info) {
     if (info && info.version) { el('version').textContent = 'v' + info.version; }
+    if (info && info.paths) { state.paths = info.paths; }
   };
 
   /* Отчёт о состояние холста в Ruby: в CEF своей консоли нет, так что это
@@ -1086,6 +1507,7 @@
     if (window.sketchup && typeof sketchup.gn === 'function') {
       Bridge.send('hello', {}).then(function (res) {
         if (res && res.ok && res.version) { el('version').textContent = 'v' + res.version; }
+        if (res && res.paths) { state.paths = res.paths; }
       }).catch(function () { /* bootstrap-информация не критична */ });
     }
     call('node_types', {}).then(function (res) {

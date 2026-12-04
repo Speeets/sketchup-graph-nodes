@@ -7,6 +7,19 @@
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
 
+  /* Общая JS-матрица совместимости для app.js и mock (зеркало Graph#compatible?). */
+  window.GN_COERCE = {
+    int: ['float', 'field_float'],
+    float: ['int', 'field_float', 'vector', 'vector_mm'],
+    vector: ['field_vector'],
+    vector_mm: ['field_vector', 'vector'],
+    bool: ['field_bool'],
+    field_bool: ['bool'],
+    geometry: ['component'],
+    points: ['geometry'],
+    mesh: ['geometry']
+  };
+
   /* ---------------- хранилище графов (аналог AttributeDictionary) --------- */
 
   var db = {
@@ -52,6 +65,17 @@
     for (var i = 0; i < types().length; i++) { if (types()[i].type === type) { return types()[i]; } }
     return null;
   }
+  function portDescriptor(g, endpoint, kind) {
+    var n = node(g, endpoint.node);
+    var d = n && descriptor(n.type);
+    var list = d ? (kind === 'out' ? d.outputs : d.inputs) || [] : [];
+    for (var i = 0; i < list.length; i++) { if (list[i].name === endpoint.port) { return list[i]; } }
+    return null;
+  }
+  function compatible(from, to) {
+    if (!from || !to || from === to || from === 'any' || to === 'any') { return true; }
+    return (window.GN_COERCE[from] || []).indexOf(to) >= 0;
+  }
   function nextNodeId(g, type) {
     var base = String(type).split('.').pop(), id = base, n = 1;
     while (node(g, id)) { id = base + '-' + (++n); }
@@ -73,7 +97,7 @@
         if (!port.required) { return; }
         var linked = g.links.some(function (l) { return l.to.node === n.id && l.to.port === port.name; });
         var value = n.params && n.params[port.name];
-        if (!linked && (value === undefined || value === '')) {
+        if (!linked && (value === undefined || value === null || value === '')) {
           problems.push(n.id + ': не подключён обязательный вход «' + port.label + '»');
         }
       });
@@ -112,7 +136,7 @@
       if (cmd === 'state') { return { ok: true, state: state() }; }
       if (cmd === 'validate') { return { ok: problemsFor(g).length === 0, problems: problemsFor(g), graph: g }; }
 
-      if (!g) { return { ok: false, unknown: 'граф не найден: ' + args.graph }; }
+      if (!g && cmd !== 'new_graph') { return { ok: false, unknown: 'граф не найден: ' + args.graph }; }
 
       if (cmd === 'set_param') {
         var target = node(g, args.node);
@@ -129,7 +153,9 @@
       }
       if (cmd === 'add_node') {
         var id = nextNodeId(g, args.type);
-        g.nodes.push({ id: id, type: args.type, position: [args.x || 0, args.y || 0], params: defaults(args.type) });
+        var params = defaults(args.type);
+        Object.keys(args.params || {}).forEach(function (key) { params[key] = args.params[key]; });
+        g.nodes.push({ id: id, type: args.type, position: [args.x || 0, args.y || 0], params: params });
         return { ok: true, graph: g, problems: problemsFor(g), note: 'нода ' + id + ' добавлена' };
       }
       if (cmd === 'remove_node') {
@@ -138,6 +164,14 @@
         return { ok: true, graph: g, problems: problemsFor(g), note: 'нода удалена' };
       }
       if (cmd === 'link') {
+        var fromPort = portDescriptor(g, args.from, 'out');
+        var toPort = portDescriptor(g, args.to, 'in');
+        if (!fromPort || !toPort) { return { ok: false, error: 'PortError', message: 'порт не найден' }; }
+        if (!compatible(fromPort.type, toPort.type)) {
+          return { ok: false, error: 'PortError',
+                   message: 'несовместимые типы: ' + fromPort.type + ' → ' + toPort.type };
+        }
+        if (args.from.node === args.to.node) { return { ok: false, error: 'CycleError', message: 'self-loop' }; }
         var kept = g.links.filter(function (l) { return l.to.node !== args.to.node || l.to.port !== args.to.port; });
         kept.push({ from: args.from, to: args.to, index: 0 });
         g.links = kept;
@@ -182,10 +216,7 @@
       }
       if (cmd === 'groups') { return { ok: true, groups: db.groups }; }
       if (cmd === 'create_group') {
-        var gid = db.unique ? db.unique('group') : 'group';
-        var group = { id: gid, name: args.name || gid, inputs: [], outputs: [], nodes: (args.nodes || []).length, links: 0 };
-        db.groups.push(group);
-        return { ok: true, graph: g, group: group, groups: db.groups, note: 'группа ' + gid + ' создана (mock)' };
+        return { ok: false, message: 'создание групп доступно только в живой SketchUp; mock предназначен для визуальной проверки холста' };
       }
       if (cmd === 'remove_group') {
         db.groups = db.groups.filter(function (x) { return x.id !== args.group; });
@@ -213,10 +244,12 @@
       if (cmd === 'group_catalog') {
         return { ok: true, dir: args.dir || 'examples/packages', packages: [] };
       }
-      if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'save' ||
-          cmd === 'export' || cmd === 'import' || cmd === 'clear_output') {
-        return listPayload({ text: cmd + ' — mock (Ruby недоступен)' });
+      if (cmd === 'apply' || cmd === 'hide_preview' || cmd === 'clear_output') {
+        return { ok: true, text: cmd + ' — mock (Ruby недоступен)', state: state() };
       }
+      if (cmd === 'save') { return { ok: true, saved: db.all().length, text: 'mock: графы в памяти страницы' }; }
+      if (cmd === 'export') { return { ok: true, path: args.path || 'exported_graph.json', text: 'экспорт — mock' }; }
+      if (cmd === 'import') { return { ok: true, text: 'импорт — mock', graphs: db.all(), active: db.active, state: state() }; }
       return { ok: false, unknown: 'неизвестная команда: ' + cmd };
     }
   };

@@ -75,24 +75,39 @@ module GN
 
         check(results, '05_хранение_в_модели') do
           graph = GN.demo_graph(model: model, component_name: ensure_brick_name(model))
-          GN::Serializer.dump(model, [graph])
-          loaded = GN::Serializer.load(model)
-          raise "графов прочитано #{loaded.length}" if loaded.length != 1
-          raise 'атрибут-словарь вернул другой граф' unless loaded.first.to_h == graph.to_h
+          original = GN::Serializer.load(model)
+          begin
+            # Тест не должен стирать графы пользователя: добавляем демо к ним,
+            # а после проверки восстанавливаем исходное хранилище.
+            merged = original.reject { |g| g.id == graph.id } + [graph]
+            GN::Serializer.dump(model, merged)
+            loaded = GN::Serializer.load(model)
+            restored = loaded.find { |g| g.id == graph.id }
+            raise 'граф не найден после записи' if restored.nil?
+            raise 'атрибут-словарь вернул другой граф' unless restored.to_h == graph.to_h
 
-          { 'dict' => GN::DICT, 'key' => GN::Serializer.key, 'bytes' => model.attribute_dictionary(GN::DICT)[GN::Serializer.key].to_s.length }
+            { 'dict' => GN::DICT, 'key' => GN::Serializer.key,
+              'bytes' => model.attribute_dictionary(GN::DICT)[GN::Serializer.key].to_s.length,
+              'graphs' => loaded.length }
+          ensure
+            GN::Serializer.dump(model, original)
+          end
         end
 
         graph = GN.demo_graph(model: model,
                               component_name: BRICK,
                               origin_mm: GN::BuilderHelpers.clear_origin_mm(model))
         ensure_brick_definition(model)
+        # Блоки check ниже создают свои graph = ...; Ruby делит локальную
+        # переменную с внешним scope, поэтому исходный демо-граф сохраняем
+        # отдельно для поздних проверок Undo/Overlay/финального вывода.
+        demo_graph = graph
 
         check(results, '06_пересборка_и_количество') do
           report = GN::Evaluator.rebuild(graph, model: model)
           raise "отчёт не ok: #{report.inspect}" unless report['ok']
 
-          count = managed_instance_count(model)
+          count = managed_instance_count(model, graph.id)
           raise "экземпляров #{count}, ожидалось 15" if count != 15
 
           { 'instances' => count, 'status' => Array(report.dig('graphs', 0, 'outputs')).first&.dig('value') }
@@ -103,7 +118,7 @@ module GN
           # модель посреди синхронного выполнения Ruby, значит дельта — только наша.
           before_total = root_total(model)
           before_user  = user_geometry_signature(model)
-          before_containers = managed_containers(model).length
+          before_containers = managed_containers(model, graph.id).length
 
           report = GN::Evaluator.rebuild(graph, model: model)
           raise "пересборка упала: #{report.inspect}" unless report['ok']
@@ -117,7 +132,7 @@ module GN
             raise "дельта корня #{grew} вместо #{expected_growth} (контейнеров до: #{before_containers})"
           end
 
-          containers = managed_containers(model)
+          containers = managed_containers(model, graph.id)
           raise "контейнеров #{containers.length}" if containers.length != 1
 
           inside = containers.first.entities
@@ -142,22 +157,22 @@ module GN
         end
 
         check(results, '08_идемпотентность_пересборки') do
-          before = managed_containers(model).length
+          before = managed_containers(model, graph.id).length
           report = GN::Evaluator.rebuild(graph, model: model)
           raise 'вторая пересборка упала' unless report['ok']
 
-          containers = managed_containers(model)
+          containers = managed_containers(model, graph.id)
           raise "контейнеров стало #{containers.length} (было #{before})" if containers.length != before
-          count = managed_instance_count(model)
+          count = managed_instance_count(model, graph.id)
           raise "экземпляров после повторной пересборки: #{count}" if count != 15
 
           { 'containers' => containers.length, 'instances' => count }
         end
 
         check(results, '09_детерминизм_трансформаций') do
-          first = instance_matrices(model)
+          first = instance_matrices(model, graph.id)
           GN::Evaluator.rebuild(graph, model: model)
-          second = instance_matrices(model)
+          second = instance_matrices(model, graph.id)
           raise 'трансформации экземпляров поменялись без изменения параметров' if first.sort != second.sort
 
           { 'compared' => first.length }
@@ -290,6 +305,20 @@ module GN
           skip_info = { 'available' => GN::Native.available?, 'dll' => File.exist?(GN::Native::DLL) }
           raise "dll есть, но не загрузилась: #{skip_info}" if skip_info['dll'] && !skip_info['available']
           next skip_info.merge('mode' => 'pure-ruby fallback') unless skip_info['available']
+
+          # DLL без dllexport тоже загружается: проверяем именно символы, иначе
+          # тесты незаметно уходят в Ruby-fallback и не проверяют C++ вообще.
+          symbols = %w[gn_fnv1a gn_hashed_rand gn_value_noise gn_value_noise_batch
+                       gn_mask_filter gn_kdtree_build gn_kdtree_nearest gn_toposort gn_signature]
+          missing = symbols.reject do |name|
+            begin
+              GN::Native.library[name]
+              true
+            rescue StandardError
+              false
+            end
+          end
+          raise "в DLL нет exported symbols: #{missing.join(', ')}" unless missing.empty?
 
           # FNV-1a: эталон и C++ совпадают на ASCII и кириллице.
           ['', 'grid', 'demo-scatter|out', 'тест-группа-€'].each do |s|
@@ -437,6 +466,189 @@ module GN
           { 'nodes' => ids.length, 'mode' => GN::Native.available? ? 'fiddle-c++' : 'pure-ruby fallback' }
         end
 
+        check(results, '10j_utility_reroute') do
+          # Reroute прозрачен для скаляра, геометрии и отложенного поля.
+          graph = Graph.new(id: 't-reroute', name: 't-reroute')
+          graph.add_node('gn.input.value', id: 'v', params: { 'number' => 2.5 })
+          graph.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 2, 'count_y' => 2 })
+          graph.add_node('gn.math.index', id: 'idx')
+          graph.add_node('gn.utility.reroute', id: 'rr_num')
+          graph.add_node('gn.utility.reroute', id: 'rr_geo')
+          graph.add_node('gn.utility.reroute', id: 'rr_field')
+          graph.link('v', 'float', 'rr_num', 'value')
+          graph.link('grid', 'geometry', 'rr_geo', 'value')
+          graph.link('idx', 'field', 'rr_field', 'value')
+
+          run = Run.new(graph, model, dry: true)
+          number = run.node_outputs(graph.nodes['rr_num'])['value']
+          geometry = run.node_outputs(graph.nodes['rr_geo'])['value']
+          field = run.node_outputs(graph.nodes['rr_field'])['value']
+          raise "скаляр не прошёл: #{number.inspect}" unless number == 2.5
+          raise "домен изменился: #{geometry.points.length}" unless geometry.points.length == 4
+          raise "поле потеряно: #{field.class}" unless field.is_a?(GN::Field)
+
+          { 'number' => number, 'points' => geometry.points.length, 'field' => field.class.name }
+        end
+
+        check(results, '10k_self_loop') do
+          # Самоссылка обязана быть CycleError, а не SystemStackError.
+          graph = Graph.new(id: 't-self-loop', name: 't-self-loop')
+          graph.add_node('gn.geometry.transform', id: 'tr')
+          graph.add_node('gn.output.debug', id: 'dbg')
+          graph.link('tr', 'geometry', 'tr', 'geometry')
+          graph.link('tr', 'geometry', 'dbg', 'geometry')
+
+          begin
+            graph.order
+            raise 'self-loop прошёл топосорт'
+          rescue GN::CycleError => e
+            raise "нет явной самоссылки в пути: #{e.message}" unless e.message.include?('tr → tr')
+          end
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise 'self-loop не отклонён при пересборке' if report['ok']
+          raise "ожидался CycleError: #{report['error']}" unless report['error'] == 'CycleError'
+
+          { 'error' => report['error'], 'message' => report['message'] }
+        end
+
+        check(results, '10l_output_lifecycle') do
+          # dry-run evaluate не пишет; «непусто → пусто» удаляет старый вывод.
+          graph = Graph.new(id: 't-output-life', name: 't-output-life')
+          graph.add_node('gn.points.scatter', id: 'scatter', params: { 'count' => 2 })
+          graph.add_node('gn.output.group', id: 'out', params: { 'name' => 'GN lifecycle' })
+          graph.link('scatter', 'geometry', 'out', 'geometry')
+          report = GN::Evaluator.rebuild(graph, model: model)
+          raise "apply не прошёл: #{report.inspect}" unless report['ok']
+
+          containers = managed_containers(model, graph.id)
+          raise 'первый вывод не создан' unless containers.length == 1
+          before_ids = containers.map(&:entityID).sort
+          before_total = root_total(model)
+          GN::Evaluator.evaluate(graph, model: model)
+          after_ids = managed_containers(model, graph.id).map(&:entityID).sort
+          raise 'evaluate записал в модель' unless after_ids == before_ids && root_total(model) == before_total
+
+          graph.nodes['scatter'].set_param('count', 0)
+          emptied = GN::Evaluator.rebuild(graph, model: model)
+          raise "empty apply не прошёл: #{emptied.inspect}" unless emptied['ok']
+          raise 'старый вывод остался после empty' unless managed_containers(model, graph.id).empty?
+
+          # Component output: повторный apply не накапливает содержимое, а
+          # пользовательская копия определения не перезаписывается.
+          comp = Graph.new(id: 't-output-comp', name: 't-output-comp')
+          comp.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 2, 'count_y' => 2 })
+          comp.add_node('gn.instances.on_points', id: 'inst', params: { 'instance' => BRICK })
+          comp.add_node('gn.output.group', id: 'out', params: { 'mode' => 'component', 'name' => 'GN component' })
+          comp.link('grid', 'geometry', 'inst', 'points')
+          comp.link('inst', 'geometry', 'out', 'geometry')
+          first = GN::Evaluator.rebuild(comp, model: model)
+          raise "component apply: #{first.inspect}" unless first['ok']
+          container = managed_containers(model, comp.id).first
+          raise 'не ComponentInstance' unless container.is_a?(Sketchup::ComponentInstance)
+          first_def = container.definition
+          user_copy = model.entities.add_instance(first_def, Geom::Transformation.new)
+
+          second = GN::Evaluator.rebuild(comp, model: model)
+          raise "component re-apply: #{second.inspect}" unless second['ok']
+          current = managed_containers(model, comp.id).first
+          raise 'component output не пересоздан' if current.nil?
+          raise "накопление экземпляров: #{current.definition.entities.length}" unless current.definition.entities.length == 4
+          raise 'пользовательская копия изменена' unless user_copy.valid? && user_copy.definition == first_def &&
+                                                        first_def.entities.length == 4
+
+          user_copy.erase!
+          GN::Builder.erase_previous(model, comp.id, 'out')
+          { 'dry_run_clean' => true, 'empty_removed' => true, 'component_instances' => 4 }
+        end
+
+        check(results, '10m_join_attributes') do
+          # Правый атрибут дополняется до размера правого домена, не левого.
+          graph = Graph.new(id: 't-join-attrs', name: 't-join-attrs')
+          graph.add_node('gn.points.line', id: 'line', params: { 'count' => 2 })
+          graph.add_node('gn.points.grid', id: 'grid', params: { 'count_x' => 3, 'count_y' => 1 })
+          graph.add_node('gn.geometry.join', id: 'join')
+          graph.link('line', 'geometry', 'join', 'a')
+          graph.link('grid', 'geometry', 'join', 'b')
+          outputs = Run.new(graph, model, dry: true).node_outputs(graph.nodes['join'])
+          values = outputs['geometry'].attributes['t']
+          raise "длина атрибута t: #{values.inspect}" unless values.length == 5
+          raise "padding правого домена: #{values.inspect}" unless values[2..4] == [nil, nil, nil]
+
+          { 'attribute_values' => values }
+        end
+
+        check(results, '10n_model_fingerprint') do
+          # Изменение определения меняет model_token даже без смены имён/числа entities.
+          definition = model.definitions.add('GN_TEST_FINGERPRINT')
+          definition.entities.add_face([0, 0, 0], [GN.mm(10), 0, 0], [GN.mm(10), GN.mm(10), 0], [0, GN.mm(10), 0])
+          run = Run.new(Graph.new(id: 't-fingerprint'), model, dry: true)
+          first = run.send(:model_token)
+          definition.entities.add_line([0, 0, 0], [GN.mm(20), GN.mm(20), GN.mm(20)])
+          second = Run.new(Graph.new(id: 't-fingerprint'), model, dry: true).send(:model_token)
+          raise 'fingerprint не заметил редактирование определения' if first == second
+
+          model.definitions.remove(definition) rescue nil
+          { 'changed' => true }
+        end
+
+        check(results, '10o_realize_depth') do
+          inner = model.definitions.add('GN_TEST_REALIZE_INNER')
+          inner.entities.add_face([0, 0, 0], [GN.mm(10), 0, 0], [GN.mm(10), GN.mm(10), 0], [0, GN.mm(10), 0])
+          outer = model.definitions.add('GN_TEST_REALIZE_OUTER')
+          outer.entities.add_instance(inner, Geom::Transformation.new([0, 0, GN.mm(10)]))
+          source = GN::Geometry.new
+          source.instances << GN::Instance.new(outer, Geom::Transformation.new, 'outer')
+
+          graph = Graph.new(id: 't-realize-depth')
+          shallow = graph.add_node('gn.geometry.realize', id: 'shallow',
+                                   params: { 'geometry' => source, 'max_depth' => 0 })
+          deep = graph.add_node('gn.geometry.realize', id: 'deep',
+                                params: { 'geometry' => source, 'max_depth' => 1 })
+          run = Run.new(graph, model, dry: true)
+          shallow_mesh = shallow.compute(Ctx.new(run, shallow))['geometry']
+          deep_mesh = deep.compute(Ctx.new(run, deep))['geometry']
+          raise "depth=0 раскрыл вложенность: #{shallow_mesh.faces.length}" unless shallow_mesh.faces.empty?
+          raise "depth=1 потерял вложенную грань: #{deep_mesh.faces.length}" unless deep_mesh.faces.length == 1
+          z = deep_mesh.points.map { |p| GN.to_mm(p[2]) }.max
+          raise "вложенная трансформация потеряна: #{z}" unless (z - 10.0).abs < 1e-6
+
+          model.definitions.remove(outer) rescue nil
+          model.definitions.remove(inner) rescue nil
+          { 'shallow_faces' => 0, 'deep_faces' => 1, 'z_mm' => z }
+        end
+
+        check(results, '10p_group_interface_default') do
+          # Default существует только в дескрипторе интерфейса: Ctx#get обязан
+          # прочитать его по строковому ключу, а не вернуть nil.
+          group = NodeGroup.new(
+            id: 't-group-default', name: 'Default test',
+            inputs: [{ 'name' => 'count_x', 'type' => :int, 'default' => 7, 'label' => 'Столбцов' }],
+            outputs: [{ 'name' => 'geometry', 'type' => :geometry, 'label' => 'Точки' }]
+          )
+          inner = group.graph
+          GroupLibrary.add(group)
+          inner.add_node('gn.group.input', id: 'in')
+          inner.add_node('gn.points.grid', id: 'grid', params: { 'count_y' => 1 })
+          inner.add_node('gn.group.output', id: 'out')
+          inner.link('in', 'count_x', 'grid', 'count_x')
+          inner.link('grid', 'geometry', 'out', 'geometry')
+
+          parent = Graph.new(id: 't-parent-default')
+          node = parent.add_node('gn.group', id: 'group', params: { 'group' => group.id })
+          outputs = Run.new(parent, model, dry: true).node_outputs(node)
+          raise "default интерфейса не применился: #{outputs['geometry'].points.length}" unless outputs['geometry'].points.length == 7
+
+          # Ручная правка внутри группы важнее default, внешний param — сильнее её.
+          inner.nodes['grid'].set_param('count_x', 9)
+          customized = Run.new(parent, model, dry: true).node_outputs(node)
+          raise "внутренняя правка потеряна: #{customized['geometry'].points.length}" unless customized['geometry'].points.length == 9
+          node.set_param('count_x', 4)
+          external = Run.new(parent, model, dry: true).node_outputs(node)
+          raise "внешний param не применился: #{external['geometry'].points.length}" unless external['geometry'].points.length == 4
+
+          { 'default' => 7, 'customized' => 9, 'external' => 4 }
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.
@@ -519,7 +731,7 @@ module GN
           unless report['message'].to_s.include?('не найден')
             raise "непонятная ошибка: #{report['message']}"
           end
-          still_there = managed_containers(model).length
+          still_there = managed_containers(model, demo_graph.id).length
           raise "после ошибки в модели остался частичный вывод (#{still_there})" unless still_there == 1
 
           { 'error' => report['message'][0, 120] }
@@ -532,18 +744,18 @@ module GN
           # поэтому сравниваемое состояние — набор контейнеров, а не «свежесть»
           # меток. Проверка в одном синхронном блоке: между rebuild и undo
           # пользователь не вставит свою операцию.
-          before_ids = managed_containers(model).map(&:entityID).sort
+          before_ids = managed_containers(model, demo_graph.id).map(&:entityID).sort
           raise 'до пересборки контейнера нет' if before_ids.empty?
 
-          report = GN::Evaluator.rebuild(graph, model: model)
+          report = GN::Evaluator.rebuild(demo_graph, model: model)
           raise "пересборка упала: #{report.inspect}" unless report['ok']
 
-          during = managed_containers(model)
+          during = managed_containers(model, demo_graph.id)
           raise "контейнеров после пересборки: #{during.length}" if during.length != 1
           new_ids = during.map(&:entityID).sort
 
           Sketchup.undo
-          restored = managed_containers(model).map(&:entityID).sort
+          restored = managed_containers(model, demo_graph.id).map(&:entityID).sort
           raise "undo не вернул прежнее состояние: #{before_ids.inspect} → #{new_ids.inspect} → #{restored.inspect}" unless restored == before_ids
 
           { 'container_before' => before_ids.first, 'container_after_rebuild' => new_ids.first,
@@ -551,7 +763,7 @@ module GN
         end
 
         check(results, '15_overlay_предпросмотр') do
-          shown = GN::Preview.show_graph(graph)
+          shown = GN::Preview.show_graph(demo_graph)
           raise 'overlay не принял геометрию' unless shown.to_i.positive?
           raise 'overlay не зарегистрирован в model.overlays' unless GN::Preview.registered?
           raise 'overlay выключен' unless GN::Preview.overlay.enabled?
@@ -566,12 +778,15 @@ module GN
           heavy = GN.demo_graph(model: model, component_name: BRICK,
                                 origin_mm: GN::BuilderHelpers.clear_origin_mm(model),
                                 cols: 50, rows: 20)
+          # Отдельный id: очистка нагрузочного вывода не должна стирать
+          # контейнер основного demo-scatter (у них общий out_node='out').
+          heavy.id = 'gn-smoke-heavy'
           started = Time.now
           report = GN::Evaluator.rebuild(heavy, model: model)
           took = Time.now - started
           raise "пересборка 1000 экземпляров упала: #{report.inspect}" unless report['ok']
 
-          count = managed_instance_count(model)
+          count = managed_instance_count(model, heavy.id)
           raise "экземпляров #{count}, ожидалось 1000" if count != 1000
           raise "медленно: #{took.round(2)} c" if took > 10
 
@@ -586,11 +801,11 @@ module GN
         end
 
         check(results, '17_финальное_демо_в_модели') do
-          report = GN::Evaluator.rebuild(graph, model: model)
+          report = GN::Evaluator.rebuild(demo_graph, model: model)
           raise 'финальная пересборка упала' unless report['ok']
 
-          { 'instances' => managed_instance_count(model),
-            'containers' => managed_containers(model).map(&:name) }
+          { 'instances' => managed_instance_count(model, demo_graph.id),
+            'containers' => managed_containers(model, demo_graph.id).map(&:name) }
         end
 
         check(results, '18_очистка_предпросмотра') do
@@ -650,19 +865,22 @@ module GN
         end.sort
       end
 
-      def managed_containers(model)
+      # Контейнеры демо-вывода. graph_id отсекает чужие графы пользователя:
+      # smoke-набор обязан работать и в модели с готовой стеной/мебелью.
+      def managed_containers(model, graph_id = nil)
         model.entities.select do |entity|
           (entity.is_a?(Sketchup::Group) || entity.is_a?(Sketchup::ComponentInstance)) &&
-            entity.get_attribute(GN::DICT, 'out_node') == GN::BuilderHelpers::DEMO_NODE_ID
+            entity.get_attribute(GN::DICT, 'out_node') == GN::BuilderHelpers::DEMO_NODE_ID &&
+            (graph_id.nil? || entity.get_attribute(GN::DICT, 'graph_id').to_s == graph_id.to_s)
         end
       end
 
-      def managed_instance_count(model)
-        managed_containers(model).sum { |container| container.entities.grep(Sketchup::ComponentInstance).length }
+      def managed_instance_count(model, graph_id = nil)
+        managed_containers(model, graph_id).sum { |container| container.entities.grep(Sketchup::ComponentInstance).length }
       end
 
-      def instance_matrices(model)
-        managed_containers(model).flat_map do |container|
+      def instance_matrices(model, graph_id = nil)
+        managed_containers(model, graph_id).flat_map do |container|
           container.entities.grep(Sketchup::ComponentInstance).map { |i| i.transformation.to_a.map { |v| v.round(6) } }
         end
       end

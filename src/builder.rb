@@ -32,7 +32,7 @@ module GN
         container.set_attribute(GN::DICT, 'out_node', node_id)
         container.set_attribute(GN::DICT, 'written_at', Time.now.to_i)
 
-        entities = container.entities
+        entities = container.is_a?(Sketchup::ComponentInstance) ? container.definition.entities : container.entities
         write_faces(entities, geometry)
         write_edges(entities, geometry)
         write_vertices(entities, geometry)
@@ -186,7 +186,28 @@ module GN
 
       def unique_definition(model, graph_id, node_id, name)
         base = "#{name} ##{graph_id}-#{node_id}"
-        model.definitions[base] || model.definitions.add(base)
+        key  = "#{graph_id}:#{node_id}"
+        definition = model.definitions[base] || model.definitions.add(base)
+        owner = definition.get_attribute(GN::DICT, 'output_key')
+
+        # Пользовательская копия разделяет определение с выводом. Не редактируем
+        # её: текущему выводу выделяем собственную версию, копия остаётся как есть.
+        if owner == key && definition.instances.any?
+          suffix = 2
+          suffix += 1 while model.definitions["#{base} ##{suffix}"]
+          definition = model.definitions.add("#{base} ##{suffix}")
+          owner = nil
+        end
+        if owner && owner != key
+          raise GraphError, "определение «#{base}» занято другим выводом GraphNodes"
+        end
+
+        # Переиспользуем только доказуемо наше определение и полностью
+        # перезаписываем его содержимое — иначе повторный apply накапливает меш.
+        definition.set_attribute(GN::DICT, 'output_key', key)
+        entities = definition.entities
+        entities.erase_entities(entities.to_a) unless entities.length.zero?
+        definition
       end
     end
   end

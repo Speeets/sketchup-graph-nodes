@@ -581,7 +581,7 @@ module GN
           raise 'окно не открылось' if dialog.nil? || !dialog.visible?
           raise 'файл интерфейса не найден' unless File.exist?(GN::UI::Dialog::HTML)
 
-          assets = ['graph_editor.html', 'app.js', 'styles.css', 'mock_bridge.js'].map do |file|
+          assets = ['graph_editor.html', 'app.js', 'styles.css', 'mock_bridge.js', 'mock_types.js'].map do |file|
             [file, File.exist?(File.join(GN::UI::Dialog::UI_DIR, file))]
           end
           missing = assets.reject { |_file, exist| exist }.map(&:first)
@@ -591,10 +591,23 @@ module GN
           app = File.read(File.join(GN::UI::Dialog::UI_DIR, 'app.js'))
           html = File.read(File.join(GN::UI::Dialog::UI_DIR, 'graph_editor.html'))
           %w[state.sel marquee linkDraft completeLink TYPE_COLORS jsCompatible
-             state.collapsed renderMinimap adv-toggle badge].each do |marker|
+             state.collapsed renderMinimap adv-toggle badge openNodeSearch autoLayout
+             insertReroute link-hit scheduleSave].each do |marker|
             raise "app.js не содержит #{marker}" unless app.include?(marker)
           end
           raise 'нет div#marquee в разметке' unless html.include?('id="marquee"')
+          raise 'нет Blender Add Node поиска' unless html.include?('id="node-search"')
+          raise 'нет кнопки авто-раскладки' unless html.include?('id="btn-layout"')
+
+          # Мок — generated-файл: он не должен отставать от registry или
+          # случайно подменять каноническое демо последним графом пользователя.
+          snapshot = File.read(File.join(GN::UI::Dialog::UI_DIR, 'mock_types.js'))
+          types_json = snapshot[/window\.GN_MOCK_TYPES = (.*);\nwindow\.GN_MOCK_GRAPH/m, 1]
+          graph_json = snapshot[/window\.GN_MOCK_GRAPH = (.*);\s*\z/m, 1]
+          raise 'mock_types.js не парсится' if types_json.nil? || graph_json.nil?
+          expected = JSON.parse(JSON.generate(GN::DevTools.visible_types))
+          raise 'mock_types.js отстал от реестра нод — перегенерируйте dump_snapshot' unless JSON.parse(types_json) == expected
+          raise 'в mock попал не канонический demo-scatter' unless JSON.parse(graph_json)['id'] == 'demo-scatter'
 
           { 'visible' => true, 'assets' => assets.length,
             'bridge_commands' => GN::UI::Dialog.commands.length,
@@ -610,6 +623,24 @@ module GN
           raise 'геометрия пользователя изменилась' unless user_geometry_signature(model) == signature
 
           { 'root_delta' => delta, 'inside_container' => inside, 'user_geometry_untouched' => true }
+        end
+
+        check(results, '16b_цикл_не_сохраняется') do
+          added = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.geometry.transform', 'id' => 'cycle-test' })
+          raise 'нода для цикла не добавлена' unless added['ok']
+          api.dispatch('link', { 'graph' => SCRATCH,
+                                 'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                 'to' => { 'node' => 'cycle-test', 'port' => 'geometry' } })
+          before = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['links'].length
+          rejected = api.dispatch('link', { 'graph' => SCRATCH,
+                                            'from' => { 'node' => 'cycle-test', 'port' => 'geometry' },
+                                            'to' => { 'node' => 'cycle-test', 'port' => 'geometry' } })
+          raise 'self-loop не отклонён' if rejected['ok'] || rejected['error'] != 'CycleError'
+          after = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['links'].length
+          raise 'битая связь осталась в рабочем графе' unless after == before
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => 'cycle-test' })
+
+          { 'rejected' => rejected['error'], 'links_unchanged' => true }
         end
 
         check(results, '17_уборка_за_собой') do
@@ -638,6 +669,29 @@ module GN
 
           { 'root_after' => root_total(model), 'root_before' => baseline, 'graphs_left' => still.length,
             'groups_left' => still_groups.length }
+        end
+
+        check(results, '18_удаление_последнего_графа') do
+          # Изолированно подменяем рабочий список Api; исходное хранилище
+          # пользователя восстанавливается в ensure вместе с библиотекой.
+          original_graphs = GN::Serializer.load(model)
+          original_groups = GN::GroupLibrary.all
+          begin
+            api.instance_variable_set(:@graphs, [GN::Graph.new(id: 'gn-only-graph', name: 'Only')])
+            removed = api.dispatch('remove_graph', { 'graph' => 'gn-only-graph' })
+            raise "remove_graph не прошёл: #{removed['message'] || removed['error']}" unless removed['ok']
+            raise 'пустой список снова загрузился из модели' unless removed['graphs'].empty?
+
+            api.dispatch('save', {})
+            reloaded = api.dispatch('reload', {})
+            raise 'удалённый последний граф воскрес после reload' unless reloaded['graphs'].empty?
+            { 'empty_after_remove' => true, 'empty_after_reload' => true }
+          ensure
+            GN::Serializer.dump(model, original_graphs)
+            GN::Serializer.dump_groups(model, original_groups)
+            GN::GroupLibrary.replace_all(original_groups)
+            api.instance_variable_set(:@graphs, nil)
+          end
         end
 
         failed = results.reject { |r| r['pass'] }

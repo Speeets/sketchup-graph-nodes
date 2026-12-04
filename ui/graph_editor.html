@@ -21,9 +21,10 @@
     <button id="btn-validate">Проверить</button>
     <button id="btn-save">Сохранить</button>
     <button id="btn-reload">Из модели</button>
-    <button id="btn-fit" title="Вписать граф в окно">&#10530;</button>
+    <button id="btn-fit" title="Вписать граф в окно (F / Home)">&#10530;</button>
+    <button id="btn-layout" title="Авто-раскладка нод слева направо (Ctrl+L)">раскладка</button>
     <button id="btn-clear">Удалить вывод</button>
-    <input id="path-input" type="text" size="30" placeholder="путь .json: D:/test/gn_nodes/examples/…">
+    <input id="path-input" type="text" size="30" placeholder="путь .json (по умолчанию: tmp/exports)">
     <button id="btn-export">Экспорт JSON</button>
     <button id="btn-import">Импорт JSON</button>
     <button id="btn-export-group" title="Сохранить открытую группу как пакет .json">группа → файл</button>
@@ -46,6 +47,12 @@
     </div>
     <div id="toast" class="hidden"></div>
     <div id="problems" class="hidden"></div>
+    <div id="node-search" class="hidden">
+      <div class="search-title">Добавить ноду <span>Shift+A</span></div>
+      <input id="node-search-filter" type="text" placeholder="поиск по имени или синониму…" autocomplete="off">
+      <div id="node-search-list"></div>
+      <div class="search-hint">↑↓ — выбрать · Enter — добавить · Esc — закрыть</div>
+    </div>
     <div id="marquee" class="hidden"></div>
     <div id="minimap" title="миникарта: клик — центрировать"><svg id="minimap-svg"></svg></div>
   </main>

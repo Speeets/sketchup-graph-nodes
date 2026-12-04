@@ -66,7 +66,7 @@ module GN
         b = ctx.geometry('b')
 
         if a.points.empty? != b.points.empty?
-          raise GN::NodeError, 'Join: нельзя смешать точки и экземпляры — используйте Realize'
+          raise GN::NodeError.new(self, StandardError.new('Join: нельзя смешать точки и экземпляры — используйте Realize'))
         end
 
         result  = GN::Geometry.new
@@ -81,7 +81,8 @@ module GN
         b.edges.each     { |pair| result.edges << [pair[0] + offset, pair[1] + offset] }
         result.instances.concat(a.instances).concat(b.instances)
 
-        merge_attributes(result.attributes, a.attributes, b.attributes, shift)
+        merge_attributes(result.attributes, a.attributes, b.attributes,
+                         shift, b.points.empty? ? b.instances.length : b.points.length)
 
         { 'geometry' => result }
       end
@@ -90,13 +91,13 @@ module GN
 
       # Значения атрибутов обеих геометрий склеиваются в один массив по
       # общему индексу домена; ключи берутся из union.
-      def merge_attributes(target, a_attrs, b_attrs, shift)
+      def merge_attributes(target, a_attrs, b_attrs, a_count, b_count)
         keys = (a_attrs.keys + b_attrs.keys).uniq
         keys.each do |key|
           left  = a_attrs[key] || []
           right = b_attrs[key] || []
-          pad_l = Array.new(shift - left.length)  if left.length  < shift
-          pad_r = Array.new(shift - right.length) if right.length < shift
+          pad_l = Array.new(a_count - left.length)  if left.length  < a_count
+          pad_r = Array.new(b_count - right.length) if right.length < b_count
           target[key] = (pad_l || left) + (pad_r || right)
         end
       end

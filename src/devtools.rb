@@ -11,9 +11,19 @@ module GN
     class << self
       # Пишет ui/mock_types.js: дескрипторы типов нод + демо-граф.
       # Используется mock-режимом страницы (открытие редактора в браузере).
-      def dump_snapshot(model: Sketchup.active_model)
+      # По умолчанию выбирает demo-scatter, чтобы снимок в репозитории был
+      # воспроизводимым и не зависел от того, какой граф пользователь открыл
+      # последним. Для показа конкретного графа: dump_snapshot(graph_id: 'graph-2').
+      def dump_snapshot(model: Sketchup.active_model, graph_id: nil)
         types = visible_types
-        graph = GN::Serializer.load(model).first
+        graphs = GN::Serializer.load(model)
+        graph = if graph_id
+                  graphs.find { |g| g.id == graph_id.to_s }
+                else
+                  graphs.find { |g| g.id == 'demo-scatter' }
+                end
+        raise "граф для снапшота не найден: #{graph_id}" if graph_id && graph.nil?
+
         graph ||= GN.demo_graph(model: model)
 
         body = [

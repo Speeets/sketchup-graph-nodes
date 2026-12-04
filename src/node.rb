@@ -105,13 +105,20 @@ module GN
       end
     end
 
-    attr_accessor :id, :params, :graph, :position
+    attr_accessor :id, :params, :graph
+    attr_reader :position
 
     def initialize(id:, graph: nil, params: {}, position: [0, 0])
       @id       = id
       @graph    = graph
       @params   = params || {}
       @position = position
+    end
+
+    def position=(value)
+      @position = value
+      @graph&.invalidate_order!
+      @position
     end
 
     def input_defs

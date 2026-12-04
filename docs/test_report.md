@@ -1,23 +1,24 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-03 19:34
+- Дата: 2026-12-04 18:19
+- GraphNodes 1.0.0 / JSON schema 1
 - SketchUp 26.2.243 / Ruby 3.2.2
 - Модель: gn_session_recovery.skp
-- Типов нод: 29
+- Типов нод: registry 30 / палитра 27
 - Команд интерфейса: 30
-- Итог: ALL PASS (51/51)
+- Итог Ruby-проверок: ALL PASS (60/60)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
-Итог: ALL PASS (26/26)
+Итог: ALL PASS (33/33)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
-| 01_загрузка_и_типы | PASS | {"node_types":29} |
+| 01_загрузка_и_типы | PASS | {"node_types":30} |
 | 02_юниты_box_1000mm | PASS | {"bbox_mm":[1000.0,500.0,250.0]} |
 | 03_поля_детерминированы | PASS | {"random":[0.8633,0.9153,0.8027],"mapped_0_5":1.0} |
 | 04_json_roundtrip_файл | PASS | {"nodes":7,"links":6,"path":"C:\\Users\\user\\AppData\\Local\\Temp/gn_roundtrip.json"} |
-| 05_хранение_в_модели | PASS | {"dict":"gn_nodes","key":"graphs_v1","bytes":1420} |
+| 05_хранение_в_модели | PASS | {"dict":"gn_nodes","key":"graphs_v1","bytes":1420,"graphs":1} |
 | 06_пересборка_и_количество | PASS | {"instances":15,"status":"«GraphNodes · Демо массив»: экземпляров 15, точек 0, граней 0, габарит 0.0×0.0×0.0 → 1130.1×570.7×65.7 мм"} |
 | 07_изоляция_липкой_геометрии | PASS | {"added_root_entities":0,"isolated_inside":15,"first_creation_growth":1,"user_geometry_untouched":true} |
 | 08_идемпотентность_пересборки | PASS | {"containers":1,"instances":15} |
@@ -25,29 +26,36 @@
 | 10_кэш_однократного_выполнения | PASS | {"nodes_evaluated":7} |
 | 10b_персистентный_кэш_грязных_веток | PASS | {"first_misses":7,"second_hits":1,"dirty_branch":["grid","inst","out"]} |
 | 10c_маска_и_selection | PASS | {"kept_points":5,"masked_instances":3} |
-| 10d_группы_подграф | PASS | {"points":6,"after_edit":15,"revision":"68fee629"} |
+| 10d_группы_подграф | PASS | {"points":6,"after_edit":15,"revision":null} |
 | 10e_native_core | PASS | {"available":true,"dll":true,"noise_delta":0.0,"kept":46,"mode":"fiddle-c++"} |
 | 10g_native_kdtree | PASS | {"queries":16,"points":64,"mode":"fiddle-c++"} |
 | 10h_native_toposort | PASS | {"edges":4,"mode":"fiddle-c++"} |
 | 10i_native_signature | PASS | {"nodes":4,"mode":"fiddle-c++"} |
+| 10j_utility_reroute | PASS | {"number":2.5,"points":4,"field":"GN::Field"} |
+| 10k_self_loop | PASS | {"error":"CycleError","message":"в графе есть цикл: tr → tr"} |
+| 10l_output_lifecycle | PASS | {"dry_run_clean":true,"empty_removed":true,"component_instances":4} |
+| 10m_join_attributes | PASS | {"attribute_values":[0.0,1.0,null,null,null]} |
+| 10n_model_fingerprint | PASS | {"changed":true} |
+| 10o_realize_depth | PASS | {"shallow_faces":0,"deep_faces":1,"z_mm":10.0} |
+| 10p_group_interface_default | PASS | {"default":7,"customized":9,"external":4} |
 | 10f_примитивы_мебели | PASS | {"cyl_points":26,"join_faces":20,"bbox_mm":[[0.0,-25.0,0.0],[300.0,300.0,470.0]],"mixed_rejected":true} |
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
-| 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, Group1)"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":219489,"container_after_rebuild":219489,"restored_by_undo":219489} |
-| 15_overlay_предпросмотр | PASS | {"shown":26,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.084,"cleaned":1} |
-| 17_финальное_демо_в_модели | PASS | {"instances":0,"containers":[]} |
+| 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: Kirpich 120, GN_TEST_BRICK, GN component #t-ou"} |
+| 14_undo_откатывает_всё | PASS | {"container_before":56691,"container_after_rebuild":56866,"restored_by_undo":56691} |
+| 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.098,"cleaned":1} |
+| 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
 
-Итог: ALL PASS (25/25)
+Итог: ALL PASS (27/27)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
 | 01_реестр_команд | PASS | {"commands":30,"unknown_rejected":true} |
-| 02_дескрипторы_палитры | PASS | {"types":26,"categories":6} |
+| 02_дескрипторы_палитры | PASS | {"types":27,"categories":7} |
 | 03_чтение_модели_и_статус | PASS | {"graphs":1,"state_keys":["graphs","managed","model","preview","root_entities","selection","su"]} |
 | 04_новый_граф | PASS | {"nodes":2,"links":1,"graphs":2} |
 | 05_параметры_связи_и_типы | PASS | {"grid":[3,2],"port_error":"несовместимые типы портов: out.status (status) → grid.dx (le"} |
@@ -68,9 +76,11 @@
 | 13h_каталог_групп | PASS | {"dir":"packages","entry":"example-grid","inputs":3,"duplicate":"example-grid-1"} |
 | 13i_пакет_мебели | PASS | {"stool_id":"furniture-stool","faces":32,"bbox_mm":[320.0,320.0,480.0],"bbox_tall_mm":[320.0,320.0,520.0]} |
 | 14_один_шаг_undo_на_apply | PASS | {"undone_containers":1,"rebuilt":1} |
-| 15_окно_редактора | PASS | {"visible":true,"assets":4,"bridge_commands":50,"js_errors":0} |
+| 15_окно_редактора | PASS | {"visible":true,"assets":5,"bridge_commands":41,"js_errors":0} |
 | 16_изолированность_модели | PASS | {"root_delta":1,"inside_container":6,"user_geometry_untouched":true} |
-| 17_уборка_за_собой | PASS | {"root_after":0,"root_before":0,"graphs_left":1,"groups_left":0} |
+| 16b_цикл_не_сохраняется | PASS | {"rejected":"CycleError","links_unchanged":true} |
+| 17_уборка_за_собой | PASS | {"root_after":1,"root_before":1,"graphs_left":1,"groups_left":0} |
+| 18_удаление_последнего_графа | PASS | {"empty_after_remove":true,"empty_after_reload":true} |
 
 ## Состояние CEF-холста (реальное окно SketchUp)
 Вердикт: PASS — страница в окне SketchUp реально отрисовала граф.
@@ -82,10 +92,10 @@
 | Связей нарисовано | 6 |
 | Полей ввода параметров | 29 |
 | Слайдеров диапазонов | 6 |
-| Пунктов палитры | 27 |
+| Пунктов палитры | 28 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.733 |
-| Команд через мост | 50 |
+| Масштаб холста | 0.546 |
+| Команд через мост | 45 |
 | JS-ошибок | 0 |
 
 ## Как воспроизвести

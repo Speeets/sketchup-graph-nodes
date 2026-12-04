@@ -11,7 +11,15 @@ module GN
         description: 'Переиспользуемая группа нод с интерфейсом входов/выходов.'
 
       def group
-        @group ||= GN::GroupLibrary.find(param('group'))
+        GN::GroupLibrary.find(param('group'))
+      end
+
+      def model_dependent?(seen = {})
+        group ? group.model_dependent?(seen) : false
+      end
+
+      def side_effects?(seen = {})
+        group ? group.side_effects?(seen) : false
       end
 
       def input_defs
@@ -43,7 +51,24 @@ module GN
         raise GraphError, "группа «#{definition.id}» не содержит Group Output" if output_node.nil?
 
         values = definition.inputs.each_with_object({}) do |port, acc|
-          acc[port['name']] = ctx.get(port['name'])
+          name = port['name']
+          external = @graph.input_link(@id, name) || has_param?(name)
+          targets = input_node ? definition.graph.links.select do |link|
+            link['from']['node'] == input_node.id && link['from']['port'] == name
+          end : []
+          customized = targets.any? do |link|
+            target_node = definition.graph.nodes[link['to']['node']]
+            target_node && target_node.has_param?(link['to']['port'])
+          end
+
+          if external
+            acc[name] = ctx.get(name)
+          elsif customized
+            # Прямая правка внутри подграфа важнее default интерфейса.
+            acc[name] = nil
+          else
+            acc[name] = port['default']
+          end
         end
 
         inner_run = GN::Run.new(definition.graph, ctx.model, {},
@@ -61,7 +86,7 @@ module GN
       register 'gn.group.input', label: 'Group Input', category: 'Группы'
 
       def group
-        @group ||= GN::GroupLibrary.find_by_graph(@graph)
+        GN::GroupLibrary.find_by_graph(@graph)
       end
 
       def output_defs
@@ -77,7 +102,7 @@ module GN
       register 'gn.group.output', label: 'Group Output', category: 'Группы'
 
       def group
-        @group ||= GN::GroupLibrary.find_by_graph(@graph)
+        GN::GroupLibrary.find_by_graph(@graph)
       end
 
       def input_defs

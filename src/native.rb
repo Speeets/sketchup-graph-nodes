@@ -14,6 +14,12 @@ module GN
         !library.nil?
       end
 
+      # Сброс memoized Fiddle-объектов после пересборки DLL в живой сессии.
+      def reset!
+        instance_variables.each { |name| remove_instance_variable(name) }
+        true
+      end
+
       def library
         return @library if defined?(@library)
 
@@ -41,19 +47,25 @@ module GN
       # Пакетный шум: один вызов Fiddle на n точек — маршаллинг дешевле,
       # чем n одиночных. Возвращает Array<Float> длины n.
       def value_noise_batch(xs, ys, seed = 0)
+        raise ArgumentError, 'xs и ys должны быть одинаковой длины' unless xs.length == ys.length
+        return [] if xs.empty?
+
         fn = native_noise_batch
         return xs.each_with_index.map { |x, i| GN.value_noise(x, ys[i], seed) } if fn.nil?
 
         n  = xs.length
         bx = pack_doubles(xs)
         by = pack_doubles(ys)
-        bo = Fiddle::Pointer.malloc(n * 8)
-        fn.call(seed.to_i, bx, by, n, bo)
-        bo.to_s(n * 8).unpack('E*')
+        with_native_buffer(n * 8) do |bo|
+          fn.call(seed.to_i, bx, by, n, bo)
+          bo.to_s(n * 8).unpack('E*')
+        end
       end
 
       # Фильтр маски: массив 0/1 -> Array<Index> (invert меняет выбор).
       def mask_filter(mask, invert = false)
+        return [] if mask.empty?
+
         fn = native_mask_filter
         if fn.nil?
           keep = []
@@ -63,9 +75,10 @@ module GN
 
         count = mask.length
         bm    = Fiddle::Pointer[mask.pack('c*')]
-        out   = Fiddle::Pointer.malloc(count * 4)
-        kept  = fn.call(bm, count, invert ? 1 : 0, out).to_i
-        out.to_s(kept * 4).unpack('l*')
+        with_native_buffer(count * 4) do |out|
+          kept = fn.call(bm, count, invert ? 1 : 0, out).to_i
+          out.to_s(kept * 4).unpack('l*')
+        end
       end
 
       # KD-tree: индекс ближайшей точки sources для каждой точки queries.
@@ -74,20 +87,26 @@ module GN
       # алгоритм, что в gn_core.cpp: стабильная сортировка подотрезка по
       # (координата, индекс), медиана (lo+hi)/2, обход near->far.
       def kdtree_nearest(points, queries)
+        validate_points!(points, 'points')
+        validate_points!(queries, 'queries')
+
         fn = native_kdtree_nearest
         return kdtree_nearest_ruby(points, queries) if fn.nil?
 
         n = points.length
         m = queries.length
         return Array.new(m, -1) if n.zero?
+        return [] if m.zero?
 
         bpts = pack_doubles(points.flatten)
-        bidx = Fiddle::Pointer.malloc(n * 4)
-        native_kdtree_build.call(bpts, n, bidx)
         bq   = pack_doubles(queries.flatten)
-        out  = Fiddle::Pointer.malloc([m, 1].max * 4)
-        fn.call(bpts, bidx, n, bq, m, out)
-        m.zero? ? [] : out.to_s(m * 4).unpack('l*')
+        with_native_buffer(n * 4) do |bidx|
+          native_kdtree_build.call(bpts, n, bidx)
+          with_native_buffer(m * 4) do |out|
+            fn.call(bpts, bidx, n, bq, m, out)
+            out.to_s(m * 4).unpack('l*')
+          end
+        end
       end
 
       # Тот же алгоритм на чистом Ruby — фолбэк без DLL и эталон для тестов.
@@ -105,6 +124,12 @@ module GN
       # кратные рёбра считаются один раз. Возврат — порядок индексов
       # (частичный, если в графе цикл).
       def toposort(y, ids, from, to)
+        raise ArgumentError, 'from и to должны быть одинаковой длины' unless from.length == to.length
+        raise ArgumentError, 'y и ids должны быть одинаковой длины' unless y.length == ids.length
+        unless from.each_with_index.all? { |f, i| f.is_a?(Integer) && to[i].is_a?(Integer) && f >= 0 && to[i] >= 0 && f < ids.length && to[i] < ids.length }
+          raise ArgumentError, 'ребро содержит индекс вне диапазона ids'
+        end
+
         fn = native_toposort
         return toposort_ruby(y, ids, from, to) if fn.nil?
 
@@ -112,12 +137,14 @@ module GN
         return [] if n.zero?
 
         by    = Fiddle::Pointer[y.map { |v| GN.num(v) }.pack('E*')]
-        bptr  = pointer_array(ids)   # char** из id-строк (живы до вызова)
         bfrom = Fiddle::Pointer[from.pack('l*')]
         bto   = Fiddle::Pointer[to.pack('l*')]
-        out   = Fiddle::Pointer.malloc(n * 4)
-        done  = fn.call(n, by, bptr, from.length, bfrom, bto, out).to_i
-        out.to_s(done * 4).unpack('l*')
+        with_pointer_array(ids) do |bptr|
+          with_native_buffer(n * 4) do |out|
+            done = fn.call(n, by, bptr, from.length, bfrom, bto, out).to_i
+            out.to_s(done * 4).unpack('l*')
+          end
+        end
       end
 
       # Рубиновый эталон toposort (без DLL и для сверки в тестах).
@@ -127,7 +154,7 @@ module GN
         adj   = Array.new(n) { [] }
         from.each_with_index do |f, e|
           t = to[e]
-          next if f == t || adj[f].include?(t)
+          next if adj[f].include?(t)
 
           adj[f] << t
           indeg[t] += 1
@@ -168,17 +195,19 @@ module GN
         src_pool, s_off   = build_pool(src_flat)
         src_node          = src.map { |pair| pair ? pair[0] : -1 }
 
-        cap = [n * 4096, 4096]
+        cap = [n * 4096, 4096].max
         loop do
-          out = Fiddle::Pointer.malloc(cap)
-          len = fn.call(n, k,
-                        Fiddle::Pointer[id_pool], Fiddle::Pointer[id_off.pack('l*')],
-                        Fiddle::Pointer[base_pool], Fiddle::Pointer[b_off.pack('l*')],
-                        Fiddle::Pointer[port_pool], Fiddle::Pointer[p_off.pack('l*')],
-                        Fiddle::Pointer[src_node.pack('l*')],
-                        Fiddle::Pointer[src_pool], Fiddle::Pointer[s_off.pack('l*')],
-                        out, cap).to_i
-          return out.to_s(len).split("\0") if len >= 0
+          result = with_native_buffer(cap) do |out|
+            len = fn.call(n, k,
+                          Fiddle::Pointer[id_pool], Fiddle::Pointer[id_off.pack('l*')],
+                          Fiddle::Pointer[base_pool], Fiddle::Pointer[b_off.pack('l*')],
+                          Fiddle::Pointer[port_pool], Fiddle::Pointer[p_off.pack('l*')],
+                          Fiddle::Pointer[src_node.pack('l*')],
+                          Fiddle::Pointer[src_pool], Fiddle::Pointer[s_off.pack('l*')],
+                          out, cap).to_i
+            len >= 0 ? out.to_s(len).force_encoding(Encoding::UTF_8).split("\0") : nil
+          end
+          return result if result
 
           cap *= 4
           raise 'native_signature: подписи слишком велики' if cap > 64 * 1024 * 1024
@@ -224,13 +253,27 @@ module GN
         [pool, offsets]
       end
 
-      # Массив char* (указатели на буферы строк Ruby; строки живы до вызова).
-      def pointer_array(strings)
-        buf = Fiddle::Pointer.malloc([strings.length, 1].max * 8)
-        strings.each_with_index do |s, i|
-          buf[i * 8, 8] = [Fiddle::Pointer[s].to_i].pack('J')
+      # Массив char* живёт только на время вызова: буфер освобождается
+      # автоматически при выходе из блока (включая исключения).
+      def with_pointer_array(strings)
+        with_native_buffer(strings.length * 8) do |buf|
+          strings.each_with_index do |s, i|
+            buf[i * 8, 8] = [Fiddle::Pointer[s].to_i].pack('J')
+          end
+          yield buf
         end
-        buf
+      end
+
+      def validate_points!(points, label)
+        unless points.all? { |p| p.is_a?(Array) && p.length == 3 && p.all? { |v| v.is_a?(Numeric) } }
+          raise ArgumentError, "#{label}: ожидаются точки [x, y, z] с числовыми координатами"
+        end
+      end
+
+      # Fiddle::Pointer.malloc без freefunc не освобождается сборщиком Ruby.
+      # Блоковая форма с RUBY_FREE гарантирует освобождение после unpack.
+      def with_native_buffer(size)
+        Fiddle::Pointer.malloc([size.to_i, 1].max, Fiddle::RUBY_FREE) { |ptr| yield ptr }
       end
 
       def kdtree_build_ruby(points, idx, lo, hi, depth)

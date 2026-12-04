@@ -135,7 +135,15 @@ module GN
           target = find_graph(payload['graph'])
           from   = payload['from'] || {}
           to     = payload['to'] || {}
-          target.link(from['node'], from['port'], to['node'], to['port'])
+          old_links = Marshal.load(Marshal.dump(target.links))
+          begin
+            target.link(from['node'], from['port'], to['node'], to['port'])
+            target.order # цикл отклоняем атомарно: в модель он не попадёт
+          rescue GN::CycleError
+            target.instance_variable_set(:@links, old_links)
+            target.invalidate_order!
+            raise
+          end
           ok_payload(target, note: "связь #{from['node']}.#{from['port']} → #{to['node']}.#{to['port']}")
         end
 
@@ -206,11 +214,21 @@ module GN
           model   = Sketchup.active_model
           removed = 0
           model.start_operation('GraphNodes: удаление графа', true)
-          target.nodes.each_value { |node| removed += GN::Builder.erase_previous(model, target.id, node.id) }
-          store.delete(target)
-          @caches&.delete(target.id)
-          persist
-          model.commit_operation
+          begin
+            target.nodes.each_value { |node| removed += GN::Builder.erase_previous(model, target.id, node.id) }
+            store.delete(target)
+            @caches&.delete(target.id)
+            persist
+            model.commit_operation
+          rescue StandardError
+            begin
+              model.abort_operation
+            rescue StandardError
+              nil
+            end
+            @graphs = nil # перечитаем фактическое хранилище, не расходимся с ним
+            raise
+          end
           { 'ok' => true, 'removed_nodes' => removed, 'graphs' => store.map(&:to_h),
             'active' => store.first&.id, 'state' => state_payload,
             'note' => "граф #{target.id} удалён, контейнеров снято: #{removed}" }
@@ -343,10 +361,19 @@ module GN
           return fail(message: 'у подграфа группы нет собственного вывода в модели') if target && target.id.to_s.start_with?('group:')
           model  = Sketchup.active_model
           model.start_operation('GraphNodes: удаление вывода', true)
-          removed = target ? target.nodes.values.sum do |node|
+          begin
+            removed = target ? target.nodes.values.sum do |node|
                               GN::Builder.erase_previous(model, target.id, node.id)
                             end : 0
-          model.commit_operation
+            model.commit_operation
+          rescue StandardError
+            begin
+              model.abort_operation
+            rescue StandardError
+              nil
+            end
+            raise
+          end
           { 'ok' => true, 'removed' => removed, 'state' => state_payload,
             'text' => "Удалено контейнеров: #{removed}" }
         end
@@ -359,8 +386,12 @@ module GN
         end
 
         def reload(_payload = {})
-          @graphs = GN::Serializer.load(Sketchup.active_model)
+          # Порядок важен: сначала новые определения, затем родительские графы.
+          # GroupNode делает lookup без долгоживущей мемоизации, поэтому старые
+          # подграфы не остаются привязанными к прежним объектам библиотеки.
           GN::GroupLibrary.clear
+          GN::GroupLibrary.ensure_loaded(Sketchup.active_model)
+          @graphs = GN::Serializer.load(Sketchup.active_model)
           @caches = {}
           graphs_payload
         end
@@ -397,7 +428,7 @@ module GN
         private
 
         def store
-          @graphs = GN::Serializer.load(Sketchup.active_model) if @graphs.nil? || @graphs.empty?
+          @graphs = GN::Serializer.load(Sketchup.active_model) if @graphs.nil?
           @graphs
         end
 
@@ -413,6 +444,10 @@ module GN
         end
 
         def persist
+          if GN::Serializer.last_errors.any? || GN::Serializer.last_group_errors.any?
+            raise GraphError, 'хранилище графов/групп повреждено — persist запрещён, исправьте JSON или восстановите копию'
+          end
+
           count = GN::Serializer.dump(Sketchup.active_model, store)
           GN::Serializer.dump_groups(Sketchup.active_model, GN::GroupLibrary.all)
           count

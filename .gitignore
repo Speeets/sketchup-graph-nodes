@@ -10,3 +10,6 @@ tmp/
 native/*.dll
 native/*.lib
 native/*.obj
+native/*.exp
+native/*.pdb
+native/*.ilk

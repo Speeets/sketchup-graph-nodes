@@ -54,7 +54,13 @@
         "type": "string",
         "label": "Имя"
       }
-    ]
+    ],
+    "aliases": [
+      "модель",
+      "кирпич",
+      "объект"
+    ],
+    "description": "Компонент из модели по имени — источник экземпляров."
   },
   {
     "type": "gn.input.box",
@@ -113,7 +119,15 @@
         "type": "geometry",
         "label": "Геометрия"
       }
-    ]
+    ],
+    "aliases": [
+      "кирпич",
+      "брус",
+      "панель",
+      "щит",
+      "куб"
+    ],
+    "description": "Прямоугольный бокс — базовый примитив мебели (сиденье, царга, ножка)."
   },
   {
     "type": "gn.input.value",
@@ -312,7 +326,67 @@
         "type": "int",
         "label": "Число точек"
       }
-    ]
+    ],
+    "aliases": [
+      "сетка",
+      "решётка",
+      "массив точек"
+    ],
+    "description": "Прямоугольная сетка точек с шагом в мм."
+  },
+  {
+    "type": "gn.points.nearest",
+    "label": "Nearest Point",
+    "category": "Точки",
+    "inputs": [
+      {
+        "name": "points",
+        "type": "geometry",
+        "default": null,
+        "label": "Источники",
+        "field": false,
+        "required": true
+      },
+      {
+        "name": "query",
+        "type": "geometry",
+        "default": null,
+        "label": "Запрос",
+        "field": false,
+        "required": true
+      },
+      {
+        "name": "max_distance",
+        "type": "length_mm",
+        "default": 0.0,
+        "label": "Лимит, мм (0 = без лимита)",
+        "field": false,
+        "required": false,
+        "min": 0,
+        "max": 100000,
+        "step": 10,
+        "advanced": true
+      }
+    ],
+    "outputs": [
+      {
+        "name": "geometry",
+        "type": "geometry",
+        "label": "Ближайшие точки"
+      },
+      {
+        "name": "distance",
+        "type": "field_float",
+        "label": "Расстояние, мм"
+      }
+    ],
+    "aliases": [
+      "ближайшая точка",
+      "привязка",
+      "nearest",
+      "искать ближайший"
+    ],
+    "description": "Для каждой точки запроса — ближайшая точка источника (KD-tree)."
   },
   {
     "type": "gn.points.scatter",
@@ -622,7 +696,8 @@
         "default": 0.0,
         "label": "Смещение UV",
         "field": false,
-        "required": false
+        "required": false,
+        "advanced": true
       },
       {
         "name": "use_position",
@@ -630,7 +705,8 @@
         "default": false,
         "label": "По позиции, не по UV",
         "field": false,
-        "required": false
+        "required": false,
+        "advanced": true
       }
     ],
     "outputs": [
@@ -759,6 +835,35 @@
     ]
   },
   {
+    "type": "gn.utility.reroute",
+    "label": "Reroute",
+    "category": "Утилиты",
+    "inputs": [
+      {
+        "name": "value",
+        "type": "any",
+        "default": null,
+        "label": "Вход",
+        "field": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "value",
+        "type": "any",
+        "label": "Выход"
+      }
+    ],
+    "aliases": [
+      "маршрут",
+      "перенаправление",
+      "точка связи",
+      "провод"
+    ],
+    "description": "Пропускает значение без изменений: помогает развести длинные связи."
+  },
+  {
     "type": "gn.geometry.transform",
     "label": "Transform",
     "category": "Геометрия",
@@ -882,7 +987,8 @@
         "required": false,
         "min": 0,
         "max": 5000,
-        "step": 1
+        "step": 1,
+        "advanced": true
       }
     ],
     "outputs": [
@@ -896,7 +1002,13 @@
         "type": "int",
         "label": "Экземпляров"
       }
-    ]
+    ],
+    "aliases": [
+      "расстановка",
+      "копии",
+      "разместить"
+    ],
+    "description": "Экземпляр компонента в каждой точке домена."
   },
   {
     "type": "gn.geometry.realize",
@@ -920,7 +1032,8 @@
         "required": false,
         "min": 0,
         "max": 6,
-        "step": 1
+        "step": 1,
+        "advanced": true
       }
     ],
     "outputs": [
@@ -988,7 +1101,14 @@
         "type": "geometry",
         "label": "Геометрия"
       }
-    ]
+    ],
+    "aliases": [
+      "цилиндр",
+      "круглая ножка",
+      "труба",
+      "столб"
+    ],
+    "description": "Цилиндр с n сегментами и крышками — круглые ножки, ручки, опоры."
   },
   {
     "type": "gn.geometry.join",
@@ -1018,7 +1138,14 @@
         "type": "geometry",
         "label": "Геометрия"
       }
-    ]
+    ],
+    "aliases": [
+      "объединить",
+      "склеить",
+      "merge",
+      "сборка"
+    ],
+    "description": "Объединяет две геометрии в одну: детали мебели в один контейнер."
   },
   {
     "type": "gn.geometry.delete",
@@ -1061,7 +1188,13 @@
         "type": "int",
         "label": "Осталось элементов"
       }
-    ]
+    ],
+    "aliases": [
+      "удалить",
+      "обрезка",
+      "отсечь"
+    ],
+    "description": "Удаляет элементы домена по булевой маске."
   },
   {
     "type": "gn.output.group",

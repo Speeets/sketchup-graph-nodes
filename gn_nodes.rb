@@ -37,6 +37,7 @@ end
   nodes/input_nodes
   nodes/point_nodes
   nodes/math_nodes
+  nodes/utility_nodes
   nodes/instance_nodes
   nodes/geometry_nodes
   nodes/mask_nodes
@@ -153,7 +154,7 @@ unless defined?(GN::MENU_READY)
     model = Sketchup.active_model
     model.start_operation('GraphNodes: удаление вывода', true)
     removed = 0
-    model.entities.each do |entity|
+    model.entities.to_a.each do |entity|
       next unless entity.is_a?(Sketchup::Group) || entity.is_a?(Sketchup::ComponentInstance)
       next unless GN::Serializer.managed?(entity)
 

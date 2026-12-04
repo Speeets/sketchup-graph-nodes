@@ -49,11 +49,12 @@ module GN
         parts << "# Отчёт тестов GraphNodes\n"
         parts << <<~MD
           - Дата: #{Time.now.strftime('%Y-%m-%d %H:%M')}
+          - GraphNodes #{GN::VERSION} / JSON schema #{GN::SCHEMA}
           - SketchUp #{Sketchup.version} / Ruby #{RUBY_VERSION}
           - Модель: #{model_label}
-          - Типов нод: #{GN.graph_types.length}
+          - Типов нод: registry #{GN.graph_types.length} / палитра #{GN::DevTools.visible_types.length}
           - Команд интерфейса: #{GN::UI::Api::COMMANDS.length}
-          - Итог: #{overall_pass ? 'ALL PASS' : 'ЕСТЬ ПАДЕНИЯ'} (#{passed_total}/#{checks_total})
+          - Итог Ruby-проверок: #{overall_pass ? 'ALL PASS' : 'ЕСТЬ ПАДЕНИЯ'} (#{passed_total}/#{checks_total})
         MD
 
         @suites.each do |title, report|

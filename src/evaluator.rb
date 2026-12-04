@@ -77,7 +77,7 @@ module GN
 
       # Только вычисление, без записи в модель (для предпросмотра и тестов логики).
       def evaluate(graph, model: Sketchup.active_model, cache: nil)
-        run = Run.new(graph, model, cache || {})
+        run = Run.new(graph, model, cache || {}, dry: true)
         graph.output_nodes.map { |node| run.node_outputs(node) }
       end
 

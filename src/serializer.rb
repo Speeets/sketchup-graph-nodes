@@ -3,9 +3,21 @@
 # Сериализация графа: JSON в AttributeDictionary модели + файлы .json для бэкапа
 # и переноса между моделями.
 
+require 'fileutils'
+
 module GN
   module Serializer
     class << self
+      # Ошибки последнего чтения: UI может показать исправные записи, но
+      # destructive persist после них запрещён (см. UiApi#persist).
+      def last_errors
+        @last_errors ||= []
+      end
+
+      def last_group_errors
+        @last_group_errors ||= []
+      end
+
       def key
         "graphs_v#{GN::SCHEMA}"
       end
@@ -24,6 +36,10 @@ module GN
       end
 
       def load(model)
+        # Group-ноды строят порты по библиотеке: определения обязаны быть
+        # загружены ДО разбора родительских графов (и после restart SketchUp).
+        GN::GroupLibrary.ensure_loaded(model)
+        @last_errors = []
         dict = model.attribute_dictionary(GN::DICT, false)
         return [] if dict.nil?
 
@@ -31,8 +47,16 @@ module GN
         return [] if raw.nil? || raw.to_s.empty?
 
         data = ::JSON.parse(raw.to_s)
-        data.map { |h| Graph.from_h(h) }
+        data.each_with_index.map do |h, index|
+          begin
+            Graph.from_h(h)
+          rescue StandardError => e
+            @last_errors << "graph[#{index}]: #{e.message}"
+            nil
+          end
+        end.compact
       rescue StandardError => e
+        @last_errors = [e.message]
         GN.set_status("граф не прочитан — #{e.message}")
         []
       end
@@ -45,14 +69,23 @@ module GN
       end
 
       def load_groups(model)
+        @last_group_errors = []
         dict = model.attribute_dictionary(GN::DICT, false)
         return [] if dict.nil?
 
         raw = dict[groups_key]
         return [] if raw.nil? || raw.to_s.empty?
 
-        ::JSON.parse(raw.to_s).map { |h| NodeGroup.from_h(h) }
+        ::JSON.parse(raw.to_s).each_with_index.map do |h, index|
+          begin
+            NodeGroup.from_h(h)
+          rescue StandardError => e
+            @last_group_errors << "group[#{index}]: #{e.message}"
+            nil
+          end
+        end.compact
       rescue StandardError => e
+        @last_group_errors = [e.message]
         GN.set_status("группы не прочитаны — #{e.message}")
         []
       end
@@ -74,6 +107,7 @@ module GN
       # --- файлы ----------------------------------------------------------
 
       def save_json_file(path, graph)
+        FileUtils.mkdir_p(File.dirname(path))
         File.binwrite(path, ::JSON.pretty_generate(graph.to_h))
         path
       end
@@ -89,6 +123,7 @@ module GN
           'graphs' => graphs.map(&:to_h),
           'groups' => GroupLibrary.all.map(&:to_h)
         }
+        FileUtils.mkdir_p(File.dirname(path))
         File.binwrite(path, ::JSON.pretty_generate(bundle))
         graphs.length
       end
@@ -107,10 +142,11 @@ module GN
           [data.map { |h| Graph.from_h(h) }, []]
         when Hash
           if data.key?('graphs')
-            [
-              Array(data['graphs']).map { |h| Graph.from_h(h) },
-              Array(data['groups']).map { |h| NodeGroup.from_h(h) }
-            ]
+            # Сначала определения, затем родительские графы: GroupNode при
+            # построении связей сразу видит свои динамические порты.
+            groups = Array(data['groups']).map { |h| NodeGroup.from_h(h) }
+            groups.each { |group| GN::GroupLibrary.add(group) }
+            [Array(data['graphs']).map { |h| Graph.from_h(h) }, groups]
           else
             [[Graph.from_h(data)], []]
           end
@@ -123,6 +159,7 @@ module GN
 
       def save_group_file(path, group)
         bundle = { 'schema' => GN::SCHEMA, 'groups' => [group.to_h] }
+        FileUtils.mkdir_p(File.dirname(path))
         File.binwrite(path, ::JSON.pretty_generate(bundle))
         path
       end

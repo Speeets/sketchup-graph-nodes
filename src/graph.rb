@@ -17,6 +17,11 @@ module GN
       @links = []
     end
 
+    def invalidate_order!
+      @order = nil
+      self
+    end
+
     # --- построение -------------------------------------------------------
 
     def add_node(type, id: nil, params: {}, position: [0, 0])
@@ -131,7 +136,6 @@ module GN
         path.push(id)
         outgoing_links(id).each do |link|
           nxt = link['to']['node']
-          next if nxt == id
 
           if colors[nxt].nil?
             found = visit.call(nxt)
@@ -356,11 +360,19 @@ module GN
       end
 
       begin
+        # Дополнительная страховка помимо топосорта: самоссылка или цикл,
+        # пришедший из испорченного JSON, не должен уходить в SystemStackError.
+        @evaluating ||= {}
+        raise CycleError, "цикл вычисления в ноде #{node.id}" if @evaluating[node.id]
+
+        @evaluating[node.id] = true
         raw = node.compute(Ctx.new(self, node))
       rescue GN::Error
         raise
       rescue StandardError => e
         raise NodeError.new(node, e)
+      ensure
+        @evaluating.delete(node.id) if @evaluating
       end
 
       @evaluated << node.id
@@ -464,27 +476,58 @@ module GN
       @signatures
     end
 
-    # Отпечаток модели для нод, читающих её состояние. Дешёвый и без побочных
-    # эффектов; при любой ошибке отключает переиспользование (возвращает
-    # уникальное значение).
+    # Отпечаток модели для нод, читающих её состояние. Включает не только
+    # имена определений, но и их вершины/грани/экземпляры: правка меша внутри
+    # компонента обязана инвалидировать кэш так же, как смена выделения.
     def model_token
       return @model_token if defined?(@model_token) && @model_token
 
-      names = []
-      @model.definitions.each { |definition| names << definition.name.to_s }
-      selection = []
-      @model.selection.each do |entity|
-        bounds = begin
-          box = entity.bounds
-          box.empty? ? nil : [box.min.to_a, box.max.to_a].map { |pts| pts.map { |v| v.to_f.round(3) } }
-        rescue StandardError
-          nil
-        end
-        selection << [entity.entityID, bounds]
-      end
-      @model_token = [@model.entities.length, names.sort.join(",#{names.length},"), selection.inspect].join('|')
+      definitions = @model.definitions.map do |definition|
+        [definition.name.to_s, definition_fingerprint(definition)]
+      end.sort_by(&:first)
+      selection = @model.selection.map { |entity| [entity.entityID, entity_fingerprint(entity)] }
+      @model_token = [@model.entities.length, definitions.inspect, selection.inspect].join('|')
     rescue StandardError
       @model_token = "uncached:#{object_id}:#{Time.now.to_f}"
+    end
+
+    def definition_fingerprint(definition, depth = 0)
+      entities_fingerprint(definition.entities, depth)
+    end
+
+    def entity_fingerprint(entity, depth = 0)
+      case entity
+      when Sketchup::ComponentInstance
+        [entity.transformation.to_a.map { |v| v.to_f.round(6) },
+         definition_fingerprint(entity.definition, depth + 1)]
+      when Sketchup::Group
+        [entity.transformation.to_a.map { |v| v.to_f.round(6) },
+         entities_fingerprint(entity.entities, depth + 1)]
+      else
+        entities_fingerprint([entity], depth)
+      end
+    end
+
+    def entities_fingerprint(entities, depth = 0)
+      return 'depth-limit' if depth > 3
+
+      parts = []
+      entities.each do |entity|
+        case entity
+        when Sketchup::Face
+          parts << ['f', entity.vertices.map { |v| v.position.to_a.map { |x| x.to_f.round(6) } }]
+        when Sketchup::Edge
+          parts << ['e', entity.start.position.to_a.map { |x| x.to_f.round(6) },
+                    entity.end.position.to_a.map { |x| x.to_f.round(6) }]
+        when Sketchup::ComponentInstance
+          parts << ['i', entity.transformation.to_a.map { |v| v.to_f.round(6) },
+                    definition_fingerprint(entity.definition, depth + 1)]
+        when Sketchup::Group
+          parts << ['g', entity.transformation.to_a.map { |v| v.to_f.round(6) },
+                    entities_fingerprint(entity.entities, depth + 1)]
+        end
+      end
+      GN.fnv1a(::JSON.generate(parts)).to_s(16)
     end
 
     def normalize_outputs(node, raw)
@@ -543,7 +586,7 @@ module GN
       return @node.param(name) if @node.has_param?(name)
 
       defn = @node.input_def(name)
-      defn ? defn[:default] : nil
+      defn ? defn['default'] : nil
     end
 
     def number(name, default = 0.0)

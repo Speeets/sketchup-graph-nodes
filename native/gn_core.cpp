@@ -12,6 +12,12 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+  #define GN_API __declspec(dllexport)
+#else
+  #define GN_API __attribute__((visibility("default")))
+#endif
+
 // --- Подписи кэша ----------------------------------------------------------
 // Рекурсивная склейка строк без Ruby-аллокаций на узел. Все строки — в пулах
 // с NUL-разделителями, доступ по int32-смещениям (см. gn_signature ниже).
@@ -45,7 +51,7 @@ static std::string sig_rec(int32_t i, int32_t n, int32_t k,
 extern "C" {
 
 // FNV-1a 32-бит: тот же полином, что в GN.fnv1a.
-uint32_t gn_fnv1a(const char* s, int32_t len) {
+GN_API uint32_t gn_fnv1a(const char* s, int32_t len) {
   uint32_t h = 0x811C9DC5u;
   for (int32_t i = 0; i < len; ++i) {
     h ^= static_cast<uint8_t>(s[i]);
@@ -55,7 +61,7 @@ uint32_t gn_fnv1a(const char* s, int32_t len) {
 }
 
 // hashed_rand: 3 шага LCG над FNV-хэшем строки, нормализация в [0, 1).
-double gn_hashed_rand(const char* s, int32_t len) {
+GN_API double gn_hashed_rand(const char* s, int32_t len) {
   uint32_t v = gn_fnv1a(s, len);
   for (int i = 0; i < 3; ++i) v = v * 1664525u + 1013904223u;
   return static_cast<double>(v) / 4294967296.0;
@@ -63,7 +69,7 @@ double gn_hashed_rand(const char* s, int32_t len) {
 
 // Значимый шум 2D (value noise) с билинейной интерполяцией — копия
 // GN.value_noise без аллокаций строк в цикле.
-double gn_value_noise(double x, double y, int32_t seed) {
+GN_API double gn_value_noise(double x, double y, int32_t seed) {
   int32_t ix = static_cast<int32_t>(std::floor(x));  // floor и для отрицательных
   int32_t iy = static_cast<int32_t>(std::floor(y));
   double fx = x - ix;
@@ -87,14 +93,14 @@ double gn_value_noise(double x, double y, int32_t seed) {
 }
 
 // Пакетный шум: n точек за один вызов Fiddle (амортизирует маршаллинг).
-void gn_value_noise_batch(int32_t seed, const double* xs, const double* ys,
+GN_API void gn_value_noise_batch(int32_t seed, const double* xs, const double* ys,
                           int32_t n, double* out) {
   for (int32_t i = 0; i < n; ++i) out[i] = gn_value_noise(xs[i], ys[i], seed);
 }
 
 // Фильтр маски: out[j] = индекс элемента с mask[i] != 0 (или == 0 при invert),
 // возвращает число отобранных индексов. Домен точки/экземпляра одинаков.
-int32_t gn_mask_filter(const int8_t* mask, int32_t count, int32_t invert,
+GN_API int32_t gn_mask_filter(const int8_t* mask, int32_t count, int32_t invert,
                        int32_t* out) {
   int32_t kept = 0;
   for (int32_t i = 0; i < count; ++i) {
@@ -123,7 +129,7 @@ static void kdtree_build_rec(const double* pts, int32_t* idx,
   kdtree_build_rec(pts, idx, mid + 1, hi, depth + 1);
 }
 
-void gn_kdtree_build(const double* pts, int32_t n, int32_t* idx) {
+GN_API void gn_kdtree_build(const double* pts, int32_t n, int32_t* idx) {
   for (int32_t i = 0; i < n; ++i) idx[i] = i;
   if (n > 0) kdtree_build_rec(pts, idx, 0, n, 0);
 }
@@ -157,7 +163,7 @@ static void kdtree_search_rec(const double* pts, const int32_t* idx,
 
 // Ближайшая точка источника для каждой из m точек запроса (m*3 double):
 // out[j] = исходный индекс points (при равенстве расстояний — меньший индекс).
-void gn_kdtree_nearest(const double* pts, const int32_t* idx, int32_t n,
+GN_API void gn_kdtree_nearest(const double* pts, const int32_t* idx, int32_t n,
                        const double* q, int32_t m, int32_t* out) {
   for (int32_t j = 0; j < m; ++j) {
     KdBest best = { -1, 1.7976931348623157e308 };  // DBL_MAX без <cfloat>
@@ -171,12 +177,13 @@ void gn_kdtree_nearest(const double* pts, const int32_t* idx, int32_t n,
 // (индексы узлов). Готовая очередь стабильна: (y, strcmp(id)). Петли from==to
 // и кратные рёбра (from,to) считаются один раз — как в исправленном Ruby-эталоне.
 // out[] = порядок индексов; возврат = число отсортированных (< n => есть цикл).
-int32_t gn_toposort(int32_t n, const double* y, const char* const* ids,
+GN_API int32_t gn_toposort(int32_t n, const double* y, const char* const* ids,
                     int32_t m, const int32_t* from, const int32_t* to, int32_t* out) {
   std::vector<int32_t> indeg(n, 0);
   std::vector<std::vector<int32_t>> adj(n);
   for (int32_t e = 0; e < m; ++e) {
-    if (from[e] == to[e]) continue;
+    // Самоссылка — тоже ребро: indegree узла никогда не станет нулевым,
+    // поэтому топосорт вернёт частичный порядок, а Graph поднимет CycleError.
     bool seen = false;
     for (int32_t v : adj[from[e]]) { if (v == to[e]) { seen = true; break; } }
     if (seen) continue;
@@ -209,7 +216,7 @@ int32_t gn_toposort(int32_t n, const double* y, const char* const* ids,
 // Рекурсивная склейка «graph|id|type|params[|model][|rev]|порт<-источник.выход»;
 // строки в NUL-пулах с доступом по int32-смещениям (sig_rec выше).
 // Возврат = суммарная длина out (подписи через '\0'), -1 если out_cap мал.
-int32_t gn_signature(int32_t n, int32_t k,
+GN_API int32_t gn_signature(int32_t n, int32_t k,
                      const char* id_pool, const int32_t* id_off,
                      const char* base_pool, const int32_t* base_off,
                      const char* port_pool, const int32_t* port_off,
