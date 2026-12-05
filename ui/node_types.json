@@ -864,6 +864,23 @@
     "description": "Пропускает значение без изменений: помогает развести длинные связи."
   },
   {
+    "type": "gn.utility.frame",
+    "label": "Frame",
+    "category": "Утилиты",
+    "inputs": [
+
+    ],
+    "outputs": [
+
+    ],
+    "aliases": [
+      "рамка",
+      "группа нод",
+      "комментарий"
+    ],
+    "description": "Визуальная рамка вокруг нод; вычислений не выполняет."
+  },
+  {
     "type": "gn.geometry.transform",
     "label": "Transform",
     "category": "Геометрия",

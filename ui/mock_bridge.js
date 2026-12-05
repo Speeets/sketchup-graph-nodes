@@ -25,6 +25,7 @@
   var db = {
     graphs: [],
     groups: [],
+    history: {},
     active: null,
     seed: function () {
       if (db.graphs.length) { return; }
@@ -87,6 +88,37 @@
     (d.inputs || []).forEach(function (port) { if (port.default !== undefined) { params[port.name] = port.default; } });
     return params;
   }
+  function insertNodes(g, nodes, links, x, y, offset) {
+    var minX = Infinity, minY = Infinity, mapping = {};
+    nodes.forEach(function (n) {
+      var p = n.position || [0, 0];
+      minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]);
+    });
+    nodes.forEach(function (n) {
+      var p = n.position || [0, 0];
+      var id = nextNodeId(g, n.type);
+      mapping[n.id] = id;
+      var px = x === undefined || x === null ? p[0] + offset[0] : x + p[0] - minX;
+      var py = y === undefined || y === null ? p[1] + offset[1] : y + p[1] - minY;
+      g.nodes.push({ id: id, type: n.type, label: n.label, position: [px, py], params: clone(n.params || {}) });
+    });
+    (links || []).forEach(function (l) {
+      if (!mapping[l.from.node] || !mapping[l.to.node]) { return; }
+      g.links.push({ from: { node: mapping[l.from.node], port: l.from.port },
+                     to: { node: mapping[l.to.node], port: l.to.port }, index: 0 });
+    });
+    return Object.keys(mapping).map(function (key) { return mapping[key]; });
+  }
+  function remember(g, before) {
+    var h = db.history[g.id] || (db.history[g.id] = { entries: [], index: -1 });
+    h.entries = h.index >= 0 ? h.entries.slice(0, h.index + 1) : [];
+    h.entries.push({ before: before, after: clone(g) });
+    h.index = h.entries.length - 1;
+  }
+  function restoreHistory(g, entry) {
+    g.nodes = clone(entry.nodes);
+    g.links = clone(entry.links);
+  }
   function problemsFor(g) {
     var problems = [];
     if (!g) { return ['графа нет']; }
@@ -120,7 +152,7 @@
 
   window.GN_MOCK = {
     reset: function () { db.graphs = []; db.active = null; },
-    run: function (cmd, args) {
+    execute: function (cmd, args) {
       args = args || {};
       var g = db.find(args.graph);
 
@@ -211,6 +243,33 @@
         db.drop(g.id);
         return listPayload({ note: 'граф удалён' });
       }
+      if (cmd === 'rename_node') {
+        var renamed = node(g, args.node);
+        if (!renamed) { return { ok: false, unknown: 'нода не найдена: ' + args.node }; }
+        renamed.label = String(args.name || '').trim() || undefined;
+        return { ok: true, graph: g, problems: problemsFor(g) };
+      }
+      if (cmd === 'paste_nodes') {
+        var pastedIds = insertNodes(g, clone(args.nodes || []), args.links || [], args.x, args.y, [40, 40]);
+        return { ok: true, graph: g, problems: problemsFor(g), new_ids: pastedIds };
+      }
+      if (cmd === 'duplicate_nodes') {
+        var ids = args.nodes || [];
+        var sources = g.nodes.filter(function (n) { return ids.indexOf(n.id) >= 0; });
+        var innerLinks = g.links.filter(function (l) { return ids.indexOf(l.from.node) >= 0 && ids.indexOf(l.to.node) >= 0; });
+        var duplicatedIds = insertNodes(g, clone(sources), innerLinks, null, null, [40, 40]);
+        return { ok: true, graph: g, problems: problemsFor(g), new_ids: duplicatedIds };
+      }
+      if (cmd === 'undo' || cmd === 'redo') {
+        var history = db.history[g.id];
+        if (!history) { return { ok: false, message: 'нет истории' }; }
+        var entry = cmd === 'undo' ? history.entries[history.index] : history.entries[history.index + 1];
+        if (!entry) { return { ok: false, message: cmd === 'undo' ? 'нет операций для отмены' : 'нет операций для повтора' }; }
+        restoreHistory(g, cmd === 'undo' ? entry.before : entry.after);
+        history.index += cmd === 'undo' ? -1 : 1;
+        return { ok: true, graph: g, problems: problemsFor(g) };
+      }
+      if (cmd === 'ungroup') { return { ok: false, message: 'Ungroup доступен только в живой SketchUp' }; }
       if (cmd === 'preview') {
         return { ok: true, shown: 0, text: 'предпросмотр — mock' };
       }
@@ -251,6 +310,19 @@
       if (cmd === 'export') { return { ok: true, path: args.path || 'exported_graph.json', text: 'экспорт — mock' }; }
       if (cmd === 'import') { return { ok: true, text: 'импорт — mock', graphs: db.all(), active: db.active, state: state() }; }
       return { ok: false, unknown: 'неизвестная команда: ' + cmd };
+    },
+    run: function (cmd, args) {
+      args = args || {};
+      var g = db.find(args.graph);
+      var before = g ? clone(g) : null;
+      var result = this.execute(cmd, args);
+      if (result.ok && g && {
+        set_param: 1, add_node: 1, remove_node: 1, move_node: 1, link: 1, unlink: 1,
+        rename_node: 1, paste_nodes: 1, duplicate_nodes: 1
+      }[cmd]) {
+        remember(g, before);
+      }
+      return result;
     }
   };
 })();

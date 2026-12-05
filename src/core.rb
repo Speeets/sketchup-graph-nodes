@@ -3,7 +3,7 @@
 # Базовые типы, единицы, ошибки, детерминированный RNG.
 
 module GN
-  VERSION = '1.0.0'
+  VERSION = '1.1.0'
   DICT    = 'gn_nodes' # имя AttributeDictionary, в котором живёт сериализованный граф
   SCHEMA  = 1
 

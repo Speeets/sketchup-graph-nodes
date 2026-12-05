@@ -649,6 +649,20 @@ module GN
           { 'default' => 7, 'customized' => 9, 'external' => 4 }
         end
 
+        check(results, '10q_frame_node') do
+          graph = Graph.new(id: 't-frame')
+          node = graph.add_node('gn.utility.frame', id: 'frame', label: 'Блок стены')
+          before = root_total(model)
+          outputs = Run.new(graph, model, dry: true).node_outputs(node)
+          raise 'Frame выполняет вычисления' unless outputs == {}
+          raise 'Frame изменил модель' unless root_total(model) == before
+          raise 'label не сериализуется' unless node.to_h['label'] == 'Блок стены'
+          restored = Graph.from_h(graph.to_h).nodes['frame']
+          raise 'label не пережил round-trip' unless restored.label == 'Блок стены'
+
+          { 'outputs' => outputs, 'label' => restored.label }
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.

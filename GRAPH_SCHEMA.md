@@ -150,6 +150,17 @@ legacy `points|mesh → geometry`. Специального `length_mm → float
 ни внутреннего значения нет. Ревизия группы включает вложенные группы, а её
 model/side-effect зависимости распространяются на внешнюю ноду.
 
+## Frame, labels и clipboard
+
+`gn.utility.frame` не имеет портов и не выполняет вычислений; `width`/`height`
+в params задают рамку в координатах холста, перенос Frame перемещает ноды по
+геометрическому пересечению. Пользовательский `label` хранится на ноде отдельно
+от `params` и **не входит в подпись кэша**; JSON round-trip сохраняет его.
+
+`duplicate_nodes`/`paste_nodes` создают новые ID и remap внутренних связей.
+`undo`/`redo` используют снапшоты Api, отдельные от SketchUp geometry Undo.
+`ungroup` разворачивает Group-ноду и восстанавливает внешние связи по интерфейсу.
+
 ## Node Groups
 
 Определения групп лежат в том же `AttributeDictionary` под ключом

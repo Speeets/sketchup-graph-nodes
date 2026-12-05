@@ -10,9 +10,12 @@
 module GN
   module UI
     module Api
-      MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node
-                    new_graph duplicate_graph remove_graph
+      MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node rename_node
+                    new_graph duplicate_graph remove_graph paste_nodes duplicate_nodes undo redo ungroup
                     create_group remove_group update_group import_group].freeze
+
+      HISTORY = %w[set_param add_node remove_node move_node link unlink rename_node
+                   paste_nodes duplicate_nodes ungroup].freeze
 
       # Единственный список команд, которые мост пропускает к Api. Всё, чего
       # здесь нет, возвращается как ошибка, а не как NoMethodError.
@@ -22,7 +25,8 @@ module GN
                     apply preview hide_preview save reload
                     export import clear_output
                     groups create_group remove_group update_group
-                    export_group import_group group_catalog].freeze
+                    export_group import_group group_catalog
+                    rename_node paste_nodes duplicate_nodes undo redo ungroup].freeze
 
       class << self
         def dispatch(command, payload)
@@ -32,7 +36,11 @@ module GN
           return fail(unknown: "неизвестная команда: #{command}") unless COMMANDS.include?(command.to_s)
 
           ensure_groups
-          send(command.to_s, payload)
+          history_target = HISTORY.include?(command.to_s) ? find_graph(payload['graph']) : nil
+          before = history_target&.to_h
+          result = send(command.to_s, payload)
+          record_history(history_target, before, result) if before
+          result
         rescue GN::Error => e
           fail(error: e.class.name.split('::').last, message: e.message)
         rescue StandardError => e
@@ -110,6 +118,113 @@ module GN
 
           node.position = [GN.num(payload['x']), GN.num(payload['y'])]
           { 'ok' => true, 'graph' => target.to_h }
+        end
+
+        # --- буфер, labels и история -----------------------------------------
+
+        def rename_node(payload)
+          target = find_graph(payload['graph'])
+          node = target&.nodes&.[](payload['node'].to_s)
+          return fail(unknown: "нода не найдена: #{payload['node']}") if node.nil?
+
+          node.label = payload['name'].to_s.strip
+          ok_payload(target, note: "нода #{node.id} переименована")
+        end
+
+        def paste_nodes(payload)
+          target = find_graph(payload['graph'])
+          ids = insert_nodes(target, payload['nodes'], payload['links'],
+                             x: payload['x'], y: payload['y'])
+          ok_payload(target, note: "вставлено нод: #{ids.length}").merge('new_ids' => ids)
+        end
+
+        def duplicate_nodes(payload)
+          target = find_graph(payload['graph'])
+          ids = Array(payload['nodes']).map(&:to_s)
+          return fail(message: 'не выбраны ноды для дублирования') if ids.empty?
+
+          selected = ids.map { |id| target.nodes[id] }.compact
+          return fail(unknown: 'выбранные ноды не найдены') if selected.empty?
+          source_nodes = selected.map(&:to_h)
+          selected_ids = selected.map(&:id)
+          links = target.links.select do |link|
+            selected_ids.include?(link['from']['node']) && selected_ids.include?(link['to']['node'])
+          end
+          new_ids = insert_nodes(target, source_nodes, links, offset: [40, 40])
+          ok_payload(target, note: "дублировано нод: #{new_ids.length}").merge('new_ids' => new_ids)
+        end
+
+        def undo(payload)
+          target = find_graph(payload['graph'])
+          history = history_for(target)
+          raise GraphError, 'нет операций для отмены' if history[:index].negative?
+
+          entry = history[:entries][history[:index]]
+          restore_graph_snapshot(target, entry[:before])
+          history[:index] -= 1
+          ok_payload(target, note: 'отмена правки графа')
+        end
+
+        def redo(payload)
+          target = find_graph(payload['graph'])
+          history = history_for(target)
+          raise GraphError, 'нет операций для повтора' if history[:index] + 1 >= history[:entries].length
+
+          entry = history[:entries][history[:index] + 1]
+          restore_graph_snapshot(target, entry[:after])
+          history[:index] += 1
+          ok_payload(target, note: 'повтор правки графа')
+        end
+
+        def ungroup(payload)
+          target = find_graph(payload['graph'])
+          group_node = target&.nodes&.[](payload['node'].to_s)
+          return fail(unknown: "нода не найдена: #{payload['node']}") if group_node.nil?
+          return fail(message: 'Ungroup доступен только для Group-ноды') unless group_node.class.type_id == 'gn.group'
+
+          definition = group_node.group
+          return fail(message: "группа не найдена: #{group_node.param('group')}") if definition.nil?
+
+          before = target.to_h
+          begin
+            inner = definition.graph
+            input_node = inner.nodes.values.find { |n| n.class.type_id == 'gn.group.input' }
+            output_node = inner.nodes.values.find { |n| n.class.type_id == 'gn.group.output' }
+            internal = inner.nodes.values.reject { |n| %w[gn.group.input gn.group.output].include?(n.class.type_id) }
+            internal_ids = internal.map(&:id)
+            links = inner.links.select do |link|
+              internal_ids.include?(link['from']['node']) && internal_ids.include?(link['to']['node'])
+            end
+            external_in = target.links.select { |link| link['to']['node'] == group_node.id }
+            external_out = target.links.select { |link| link['from']['node'] == group_node.id }
+            mapped = insert_nodes(target, internal.map(&:to_h), links, offset: [0, 0])
+            id_map = internal_ids.zip(mapped).to_h
+
+            external_in.each do |outer|
+              inner.links.each do |link|
+                next unless input_node && link['from']['node'] == input_node.id &&
+                            link['from']['port'] == outer['to']['port']
+
+                target.link(outer['from']['node'], outer['from']['port'],
+                            id_map[link['to']['node']], link['to']['port'])
+              end
+            end
+            external_out.each do |outer|
+              inner.links.each do |link|
+                next unless output_node && link['to']['node'] == output_node.id &&
+                            link['to']['port'] == outer['from']['port']
+
+                target.link(id_map[link['from']['node']], link['from']['port'],
+                            outer['to']['node'], outer['to']['port'])
+              end
+            end
+            target.remove_node(group_node.id)
+            target.order
+          rescue StandardError
+            restore_graph_snapshot(target, before)
+            raise
+          end
+          ok_payload(target, note: "группа #{definition.id} развёрнута")
         end
 
         def add_node(payload)
@@ -393,6 +508,7 @@ module GN
           GN::GroupLibrary.ensure_loaded(Sketchup.active_model)
           @graphs = GN::Serializer.load(Sketchup.active_model)
           @caches = {}
+          @history = {}
           graphs_payload
         end
 
@@ -426,6 +542,62 @@ module GN
         end
 
         private
+
+        def history_for(target)
+          @history ||= {}
+          @history[target.id] ||= { entries: [], index: -1 }
+        end
+
+        def record_history(target, before, result)
+          return unless result['ok']
+
+          history = history_for(target)
+          history[:entries] = history[:index] >= 0 ? history[:entries][0..history[:index]] : []
+          after = target.to_h
+          return if before == after
+
+          history[:entries] << { before: before, after: after }
+          history[:entries] = history[:entries].last(50)
+          history[:index] = history[:entries].length - 1
+        end
+
+        def restore_graph_snapshot(target, snapshot)
+          restored = Graph.from_h(snapshot)
+          target.instance_variable_set(:@nodes, restored.nodes)
+          target.instance_variable_set(:@links, restored.links)
+          target.name = restored.name
+          target.invalidate_order!
+          target
+        end
+
+        def insert_nodes(target, source_nodes, source_links, x: nil, y: nil, offset: [40, 40])
+          items = Array(source_nodes).map { |h| h.transform_keys(&:to_s) }
+          raise GraphError, 'буфер пуст: нет нод для вставки' if items.empty?
+          if items.any? { |nh| %w[gn.group.input gn.group.output].include?(nh['type'].to_s) }
+            raise GraphError, 'служебные Group Input/Output копируются только через группу'
+          end
+
+          positions = items.map { |nh| nh['position'] || [0, 0] }
+          min_x = positions.map { |p| GN.num(p[0]) }.min
+          min_y = positions.map { |p| GN.num(p[1]) }.min
+          mapping = {}
+          items.each do |nh|
+            position = nh['position'] || [0, 0]
+            px = x.nil? ? GN.num(position[0]) + offset[0] : GN.num(x) + GN.num(position[0]) - min_x
+            py = y.nil? ? GN.num(position[1]) + offset[1] : GN.num(y) + GN.num(position[1]) - min_y
+            created = target.add_node(nh['type'], id: nh['id'], params: nh['params'] || {},
+                                      position: [px.round, py.round], label: nh['label'])
+            mapping[nh['id'].to_s] = created.id
+          end
+          Array(source_links).each do |link|
+            from = link['from'] || link[:from]
+            to = link['to'] || link[:to]
+            next unless mapping[from['node'].to_s] && mapping[to['node'].to_s]
+
+            target.link(mapping[from['node'].to_s], from['port'], mapping[to['node'].to_s], to['port'])
+          end
+          mapping.values
+        end
 
         def store
           @graphs = GN::Serializer.load(Sketchup.active_model) if @graphs.nil?

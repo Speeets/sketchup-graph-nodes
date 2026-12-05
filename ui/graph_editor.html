@@ -6,30 +6,63 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="no-palette">
   <header id="topbar">
-    <div class="brand">GraphNodes</div>
+    <button id="btn-palette" title="Боковая панель (N)">☰</button>
+    <div class="editor-type">Geometry Nodes</div>
     <select id="graph-select" title="Граф модели"></select>
-    <button id="btn-crumb" class="hidden" title="Вернуться в родительский граф">&#8592; граф</button>
     <input id="graph-name" type="text" placeholder="имя графа">
-    <button id="btn-new" title="Новый граф с сеткой точек и выходом">+ граф</button>
-    <button id="btn-duplicate" title="Дублировать активный граф">копия</button>
-    <button id="btn-delete-graph" title="Удалить граф и его вывод из модели">удалить</button>
+    <button id="btn-add-menu" title="Добавить ноду (Shift+A)">Добавить</button>
+
+    <details class="menu">
+      <summary>Вид</summary>
+      <div class="menu-pop">
+        <button id="btn-fit-selection" title="Вписать выделенное (F)">Вписать выделенное <kbd>F</kbd></button>
+        <button id="btn-fit" title="Вписать весь граф (Home)">Вписать всё <kbd>Home</kbd></button>
+        <button id="btn-layout" title="Авто-раскладка (Ctrl+L)">Авто-раскладка <kbd>Ctrl+L</kbd></button>
+      </div>
+    </details>
+
+    <details class="menu">
+      <summary>Правка</summary>
+      <div class="menu-pop">
+        <button id="btn-undo" title="Отменить правку графа (Ctrl+Z)">Отменить <kbd>Ctrl+Z</kbd></button>
+        <button id="btn-redo" title="Повторить правку (Ctrl+Y / Ctrl+Shift+Z)">Повторить <kbd>Ctrl+Y</kbd></button>
+        <button id="btn-rename-node" title="Переименовать ноду (F2)">Переименовать ноду <kbd>F2</kbd></button>
+        <button id="btn-frame" title="Frame вокруг выделенного (Ctrl+J)">Добавить Frame <kbd>Ctrl+J</kbd></button>
+      </div>
+    </details>
+
+    <details class="menu">
+      <summary>Группа</summary>
+      <div class="menu-pop">
+        <button id="btn-crumb" class="hidden" title="Выйти из группы (Tab)">← выйти <kbd>Tab</kbd></button>
+        <button id="btn-ungroup" title="Развернуть выбранную Group-ноду (Ctrl+Alt+G)">Разгруппировать <kbd>Ctrl+Alt+G</kbd></button>
+      </div>
+    </details>
+
+    <details class="menu">
+      <summary>Граф</summary>
+      <div class="menu-pop">
+        <button id="btn-new" title="Новый граф">+ граф</button>
+        <button id="btn-duplicate" title="Дублировать граф">копия</button>
+        <button id="btn-delete-graph" title="Удалить граф">удалить</button>
+        <button id="btn-validate">Проверить</button>
+        <button id="btn-save">Сохранить</button>
+        <button id="btn-reload">Из модели</button>
+        <button id="btn-clear">Удалить вывод</button>
+        <button id="btn-hide-preview">Скрыть preview</button>
+        <input id="path-input" type="text" size="30" placeholder="путь .json (tmp/exports)">
+        <button id="btn-export">Экспорт JSON</button>
+        <button id="btn-import">Импорт JSON</button>
+        <button id="btn-export-group" title="Сохранить группу как пакет">группа → файл</button>
+        <button id="btn-import-group" title="Добавить группу из пакета">группа ← файл</button>
+      </div>
+    </details>
+
+    <span class="spacer"></span>
     <button id="btn-apply" class="primary">Применить</button>
     <button id="btn-preview">Предпросмотр</button>
-    <button id="btn-hide-preview">Скрыть</button>
-    <button id="btn-validate">Проверить</button>
-    <button id="btn-save">Сохранить</button>
-    <button id="btn-reload">Из модели</button>
-    <button id="btn-fit" title="Вписать граф в окно (F / Home)">&#10530;</button>
-    <button id="btn-layout" title="Авто-раскладка нод слева направо (Ctrl+L)">раскладка</button>
-    <button id="btn-clear">Удалить вывод</button>
-    <input id="path-input" type="text" size="30" placeholder="путь .json (по умолчанию: tmp/exports)">
-    <button id="btn-export">Экспорт JSON</button>
-    <button id="btn-import">Импорт JSON</button>
-    <button id="btn-export-group" title="Сохранить открытую группу как пакет .json">группа → файл</button>
-    <button id="btn-import-group" title="Добавить группу из пакета .json">группа ← файл</button>
-    <span class="spacer"></span>
     <span id="version" class="muted"></span>
   </header>
 

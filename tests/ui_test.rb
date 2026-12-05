@@ -37,7 +37,7 @@ module GN
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
                         apply preview hide_preview save reload export import clear_output
                         groups create_group remove_group update_group export_group import_group
-                        group_catalog]
+                        group_catalog rename_node paste_nodes duplicate_nodes undo redo ungroup]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -641,6 +641,62 @@ module GN
           api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => 'cycle-test' })
 
           { 'rejected' => rejected['error'], 'links_unchanged' => true }
+        end
+
+        check(results, '16c_clipboard_history_labels') do
+          base = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['nodes'].length
+          duplicated = api.dispatch('duplicate_nodes', { 'graph' => SCRATCH, 'nodes' => ['grid'] })
+          raise "duplicate_nodes: #{duplicated['message'] || duplicated['error']}" unless duplicated['ok']
+          new_id = duplicated['new_ids'].first
+          raise 'дубликат получил тот же id' if new_id == 'grid'
+          raise 'дубликат не добавлен' unless duplicated['graph']['nodes'].length == base + 1
+
+          undone = api.dispatch('undo', { 'graph' => SCRATCH })
+          raise 'undo дубликата не прошёл' unless undone['ok'] && undone['graph']['nodes'].length == base
+          redone = api.dispatch('redo', { 'graph' => SCRATCH })
+          raise 'redo дубликата не прошёл' unless redone['ok'] && redone['graph']['nodes'].length == base + 1
+          api.dispatch('undo', { 'graph' => SCRATCH })
+
+          source = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['nodes'].find { |n| n['id'] == 'grid' }
+          pasted = api.dispatch('paste_nodes', { 'graph' => SCRATCH, 'nodes' => [source], 'links' => [],
+                                                'x' => 400, 'y' => 500 })
+          raise "paste_nodes: #{pasted['message'] || pasted['error']}" unless pasted['ok']
+          pasted_id = pasted['new_ids'].first
+          pasted_node = pasted['graph']['nodes'].find { |n| n['id'] == pasted_id }
+          raise "позиция вставки: #{pasted_node['position']}" unless pasted_node['position'] == [400, 500]
+
+          renamed = api.dispatch('rename_node', { 'graph' => SCRATCH, 'node' => pasted_id, 'name' => 'Моя нода' })
+          label = renamed['graph']['nodes'].find { |n| n['id'] == pasted_id }['label']
+          raise "label не сохранён: #{label}" unless label == 'Моя нода'
+          api.dispatch('undo', { 'graph' => SCRATCH })
+          api.dispatch('redo', { 'graph' => SCRATCH })
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => pasted_id })
+
+          { 'duplicate' => new_id, 'paste_position' => [400, 500], 'label' => label }
+        end
+
+        check(results, '16d_ungroup') do
+          added = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.group',
+                                            'params' => { 'group' => group_id } })
+          raise 'group node для ungroup не добавлена' unless added['ok']
+          node_id = added['graph']['nodes'].find { |n| n['type'] == 'gn.group' && n['params']['group'] == group_id }['id']
+          api.dispatch('unlink', { 'graph' => SCRATCH, 'node' => 'out', 'port' => 'geometry' })
+          api.dispatch('link', { 'graph' => SCRATCH, 'from' => { 'node' => node_id, 'port' => 'out_box_group_geometry' },
+                                 'to' => { 'node' => 'out', 'port' => 'geometry' } })
+          expanded = api.dispatch('ungroup', { 'graph' => SCRATCH, 'node' => node_id })
+          raise "ungroup: #{expanded['message'] || expanded['error']}" unless expanded['ok']
+          types = expanded['graph']['nodes'].map { |n| n['type'] }
+          raise 'развёрнутая Group-нода осталась' if expanded['graph']['nodes'].any? { |n| n['id'] == node_id }
+          raise 'внутренняя box-нода не восстановлена' unless expanded['graph']['nodes'].any? { |n| n['id'] == 'box_group' }
+
+          applied = api.dispatch('apply', { 'graph' => SCRATCH })
+          raise "apply после ungroup: #{applied['message'] || applied['error']}" unless applied['ok']
+          container = managed_containers(model, SCRATCH).first
+          width = GN.to_mm(container.bounds.width)
+          raise "ширина после ungroup: #{width}" unless (width - 200.0).abs < 0.01
+          api.dispatch('clear_output', { 'graph' => SCRATCH })
+
+          { 'expanded_nodes' => types.length, 'width_mm' => width.round(1) }
         end
 
         check(results, '17_уборка_за_собой') do

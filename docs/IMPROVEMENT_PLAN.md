@@ -1,7 +1,7 @@
 # План улучшения GraphNodes
 
-Актуальная база: **1.0.0**, 30 зарегистрированных типов (27 в палитре),
-30 команд Api, **60/60 PASS** и CEF без JS-ошибок. Документ отделяет уже
+Актуальная база: **1.1.0**, 31 зарегистрированный тип (28 в палитре),
+35 команд Api, **63/63 PASS** и CEF без JS-ошибок. Документ отделяет уже
 закрытые ошибки от следующих этапов, чтобы roadmap не превращался в список желаний.
 
 ## 1. Что исправлено в этом аудите
@@ -14,6 +14,7 @@
 | Вычисления | `Ctx#get['default']`, Join padding, Realize depth, NodeError message, move/order invalidation |
 | Кэш модели | вершины/грани/экземпляры определений и содержимое выделенных групп в `model_token` |
 | UI | снятое/чужое выделение, XSS через problems, failure chains, повторный вход в группу, graph activation, drag/blur |
+| Blender workflow | тема Geometry Nodes, clipboard/Undo/Redo, labels, Ungroup, Frame, Fit Selected, N sidebar |
 | Переносимость | нет зашитых `D:/test/...`, exports в `tmp/`, каталоги создаются, uninstall исправлен |
 | Тесты | graph_id-изоляция, heavy id, исходный demo_graph, exported symbols, snapshot sync, 60/60 |
 
@@ -26,10 +27,10 @@
 | --- | --- | --- |
 | Добавление нод | Палитра + Shift+A/double-click, aliases, клавиатура | relevance/recents, поиск по совместимым портам |
 | Связи | typed colors, drag, ПКМ unlink, Alt+Reroute | атомарный `insert_reroute`, typed compact point, reconnect |
-| Группы | Ctrl+G, drill-in, breadcrumb, packages | имя при создании, Tab enter/exit, Ungroup |
-| Раскладка | Ctrl+L, Fit All, marquee, minimap | Frame Selected, minimap drag, partial rendering |
-| Правки | params/sliders/live preview/autosave | Duplicate/Copy/Paste, graph-edit Undo/Redo, Mute |
-| Организация | collapse, advanced, categories, badges | Frame nodes, labels/comments/custom colors |
+| Группы | Ctrl+G, drill-in, breadcrumb, packages | Tab enter/exit и Ungroup реализованы; осталось имя при создании |
+| Раскладка | Ctrl+L, Fit All, marquee, minimap | Fit Selected реализован; остались minimap drag, partial rendering |
+| Правки | params/sliders/live preview/autosave | Duplicate/Copy/Paste и graph-edit Undo/Redo реализованы; осталось Mute |
+| Организация | collapse, advanced, categories, badges | Frame и labels реализованы; остались comments/custom colors |
 
 ## 3. Приоритетные этапы
 

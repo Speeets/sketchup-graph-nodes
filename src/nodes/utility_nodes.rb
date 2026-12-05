@@ -18,5 +18,18 @@ module GN
         { 'value' => ctx.get('value') }
       end
     end
+
+    # Frame: визуальная рамка для организации графа, вычислений не выполняет.
+    # Размеры хранятся в params (width/height в координатах холста), подпись —
+    # в отдельном Node#label и не входит в cache signature.
+    class FrameNode < GN::Node
+      register 'gn.utility.frame', label: 'Frame', category: 'Утилиты',
+        aliases: ['рамка', 'группа нод', 'комментарий'],
+        description: 'Визуальная рамка вокруг нод; вычислений не выполняет.'
+
+      def compute(_ctx)
+        {}
+      end
+    end
   end
 end

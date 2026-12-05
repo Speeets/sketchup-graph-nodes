@@ -24,12 +24,12 @@ module GN
 
     # --- построение -------------------------------------------------------
 
-    def add_node(type, id: nil, params: {}, position: [0, 0])
+    def add_node(type, id: nil, params: {}, position: [0, 0], label: nil)
       klass = Node.registry[type.to_s]
       raise UnknownNodeError, "неизвестный тип ноды: #{type}" if klass.nil?
 
       node_id = unique_id(id || default_id(type))
-      node = klass.new(id: node_id, graph: self, params: params, position: position)
+      node = klass.new(id: node_id, graph: self, params: params, position: position, label: label)
       @nodes[node_id] = node
       node
     end

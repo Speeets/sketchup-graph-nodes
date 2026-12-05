@@ -2,6 +2,19 @@
 
 Формат: этапы развития GraphNodes. JSON schema остаётся `1`.
 
+## 1.1.0 — 2026-12-05
+
+Blender-режим холста и редактирование графа.
+
+- Тема Geometry Nodes: компактные ноды, цветные шапки категорий, меню
+  Add/View/Edit/Group, скрываемая `N` палитра, Blender socket colors.
+- Duplicate/Copy/Cut/Paste с новыми ID и remap внутренних связей;
+  graph-edit Undo/Redo снапшотами отдельно от SketchUp Undo.
+- `F2` — пользовательские labels вне cache signatures; `F` — Fit Selected,
+  `Home` — Fit All; `Tab` — вход/выход Group; `Ctrl+Alt+G` — Ungroup.
+- `Ctrl+J` — Frame с resize и переносом содержимого; компактный Reroute.
+- Проверка: **34 smoke + 29 UI = 63/63 PASS**, CEF 0 JS-ошибок.
+
 ## 1.0.0 — 2026-12-04
 
 Стабилизация ядра и первый Blender-блок холста.

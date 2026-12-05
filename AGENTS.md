@@ -9,7 +9,7 @@ C++ через stdlib `Fiddle`. Публичный репозиторий, Apach
    загружаемых Ruby-файлов — новый файл добавляй туда же коммитом.
 2. Для JS выполни `node --check ui/app.js` и `node --check ui/mock_bridge.js`.
 3. Проверяй Ruby/C++ только в живой SketchUp через MCP `eval_ruby`:
-   `33 smoke + 27 UI` и `GN::UiTest.dom_verdict`. См. `docs/TESTING.md`.
+   `34 smoke + 29 UI` и `GN::UiTest.dom_verdict`. См. `docs/TESTING.md`.
 4. После изменения registry нод перегенерируй `GN::DevTools.dump_snapshot` и
    `GN::DevTools.dump_types`; мок должен содержать канонический `demo-scatter`.
 5. После C++ собери `native/build.ps1`. В живой сессии сначала закрой DLL,

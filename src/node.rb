@@ -106,13 +106,18 @@ module GN
     end
 
     attr_accessor :id, :params, :graph
-    attr_reader :position
+    attr_reader :position, :label
 
-    def initialize(id:, graph: nil, params: {}, position: [0, 0])
+    def initialize(id:, graph: nil, params: {}, position: [0, 0], label: nil)
       @id       = id
       @graph    = graph
       @params   = params || {}
       @position = position
+      @label    = label
+    end
+
+    def label=(value)
+      @label = value.to_s.empty? ? nil : value.to_s
     end
 
     def position=(value)
@@ -182,12 +187,14 @@ module GN
     end
 
     def to_h
-      {
+      data = {
         'id'       => @id,
         'type'     => self.class.type_id,
         'position' => @position,
         'params'   => @params
       }
+      data['label'] = @label if @label
+      data
     end
 
     def self.from_h(h, graph)
@@ -199,7 +206,8 @@ module GN
         id: (h['id'] || h[:id]).to_s,
         graph: graph,
         params: (h['params'] || h[:params] || {}),
-        position: (h['position'] || [0, 0])
+        position: (h['position'] || [0, 0]),
+        label: (h['label'] || h[:label])
       )
     end
   end

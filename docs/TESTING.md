@@ -14,7 +14,7 @@ load 'D:/test/gn_nodes/tests/ui_test.rb'
 load 'D:/test/gn_nodes/tests/report.rb'
 
 GN::Native.reset! if GN::Native.available? # после пересборки DLL
-GN::Report.run      # 33 smoke + 27 UI, затем запрос состояния CEF
+GN::Report.run      # 34 smoke + 29 UI, затем запрос состояния CEF
 GN::Report.finish   # вторым вызовом, когда CEF ответит
 ```
 
@@ -36,7 +36,7 @@ node --check ui/mock_bridge.js
 
 ## Текущий эталон
 
-- **33 smoke + 27 UI = 60/60 PASS**.
+- **34 smoke + 29 UI = 63/63 PASS**.
 - CEF `dom_verdict`: граф отрисован, `js_errors: 0`.
 - Native `10e_native_core` проверяет exported symbols, поэтому режим
   `fiddle-c++` больше не может быть молчаливым Ruby-fallback.

@@ -4,33 +4,33 @@
 (function () {
   'use strict';
 
-  var NODE_W = 250, HEAD_H = 34, PORT_H = 22, PAD_BOTTOM = 8;
+  var NODE_W = 210, HEAD_H = 30, PORT_H = 20, PAD_BOTTOM = 8;
 
   /* Палитра типов портов в духе ComfyUI: цвет сокета и связи сразу говорит,
      какой тип данных течёт по проводу и куда его можно подключить. */
   var TYPE_COLORS = {
-    geometry:    '#3fa06a',
-    float:       '#d9a13b',
-    int:         '#d9a13b',
-    length_mm:   '#d9a13b',
-    field_float: '#e0b35c',
-    vector:      '#4a9eda',
-    vector_mm:   '#4a9eda',
-    field_vector:'#6ab4e8',
-    bool:        '#d95c4a',
-    field_bool:  '#e07a6a',
-    string:      '#8b96a3',
+    geometry:    '#40a02b',
+    float:       '#a1a1a1',
+    int:         '#1dcfed',
+    length_mm:   '#a1a1a1',
+    field_float: '#c2c2c2',
+    vector:      '#9b7bd8',
+    vector_mm:   '#9b7bd8',
+    field_vector:'#b49ae8',
+    bool:        '#d16ba5',
+    field_bool:  '#e38bb8',
+    string:      '#70b2ff',
     status:      '#8b96a3',
-    component:   '#a678d6',
-    any:         '#cfd6de'
+    component:   '#e6a35c',
+    any:         '#c8c8c8'
   };
   var LINK_DEFAULT = '#4a9eda';
 
   /* Blender-подобные акценты шапок по назначению ноды. */
   var CATEGORY_COLORS = {
-    'Вход': '#d9a13b', 'Точки': '#4a9eda', 'Математика': '#a678d6',
-    'Геометрия': '#3fa06a', 'Экземпляры': '#54b7a6', 'Группы': '#d47fb0',
-    'Выход': '#d95c4a', 'Утилиты': '#8b96a3'
+    'Вход': '#6a5d4d', 'Точки': '#3f6f8f', 'Математика': '#3e5f76',
+    'Геометрия': '#3d7a46', 'Экземпляры': '#477a70', 'Группы': '#6a4e7a',
+    'Выход': '#7a4242', 'Утилиты': '#555555'
   };
   function categoryColor(category) { return CATEGORY_COLORS[category] || '#5d6a78'; }
 
@@ -149,7 +149,7 @@
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null,
     sel: {}, marquee: null, collapsed: {}, advanced: {}, minimap: null,
-    search: null, paths: {}, views: {}
+    search: null, paths: {}, views: {}, frameResize: null, clipboard: null, pointer: null
   };
 
   function el(id) { return document.getElementById(id); }
@@ -350,6 +350,9 @@
   }
 
   function portLayout(node) {
+    if (node.type === 'gn.utility.frame') {
+      return { inputs: [], outputs: [], height: Number(node.params && node.params.height) || 220 };
+    }
     var t = typeOf(node.type, node);
     var inputs = t.inputs || [];
     var outputs = t.outputs || [];
@@ -363,19 +366,27 @@
     };
   }
 
+  function nodeWidth(node) {
+    if (node.type === 'gn.utility.frame') { return Number(node.params && node.params.width) || 360; }
+    if (node.type === 'gn.utility.reroute') { return 96; }
+    return NODE_W;
+  }
+
   function renderNode(g, node, layer, index) {
     var t = typeOf(node.type, node);
     var layout = portLayout(node);
+    var frame = node.type === 'gn.utility.frame';
     var box = document.createElement('div');
     box.className = 'node' + (state.sel[node.id] ? ' selected' : '') +
       (state.collapsed[node.id] ? ' collapsed' : '') +
-      (state.advanced[node.id] ? ' show-adv' : '');
+      (state.advanced[node.id] ? ' show-adv' : '') +
+      (frame ? ' frame-node' : '') + (node.type === 'gn.utility.reroute' ? ' reroute' : '');
     box.dataset.node = node.id;
     box.dataset.category = t.category || '';
     box.style.setProperty('--node-accent', categoryColor(t.category));
     box.style.left = (node.position[0] * state.view.k + state.view.x) + 'px';
     box.style.top = (node.position[1] * state.view.k + state.view.y) + 'px';
-    box.style.width = NODE_W + 'px';
+    box.style.width = nodeWidth(node) + 'px';
     box.style.height = layout.height + 'px';
     box.style.transform = 'scale(' + state.view.k + ')';
     box.style.transformOrigin = '0 0';
@@ -383,8 +394,20 @@
     var head = document.createElement('div');
     head.className = 'node-head';
     if (t.description) { head.title = t.description; }
+    if (frame) {
+      head.innerHTML = '<span class="frame-title">' + esc(node.label || t.label) + '</span>';
+      head.addEventListener('mousedown', function (ev) { startNodeDrag(ev, node); });
+      box.appendChild(head);
+      var grip = document.createElement('div');
+      grip.className = 'frame-resize';
+      grip.title = 'изменить размер Frame';
+      grip.addEventListener('mousedown', function (ev) { startFrameResize(ev, node); });
+      box.appendChild(grip);
+      el('nodes').appendChild(box);
+      return;
+    }
     head.innerHTML = '<span class="fold">' + (state.collapsed[node.id] ? '&#9656;' : '&#9662;') + '</span>' +
-      '<span class="label">' + esc(t.label) + '</span><span class="id">' + esc(node.id) +
+      '<span class="label">' + esc(node.label || t.label) + '</span><span class="id">' + esc(node.id) +
       '</span><span class="badge">#' + (index + 1) + '</span>' +
       (hasAdvanced(t) ? '<span class="adv-toggle" title="показать/скрыть доп. параметры">доп.</span>' : '') +
       '<span class="kill" title="удалить ноду">&#10005;</span>';
@@ -790,7 +813,7 @@
     g.nodes.forEach(function (node) {
       minX = Math.min(minX, node.position[0]);
       minY = Math.min(minY, node.position[1]);
-      maxX = Math.max(maxX, node.position[0] + NODE_W);
+      maxX = Math.max(maxX, node.position[0] + nodeWidth(node));
       maxY = Math.max(maxY, node.position[1] + portLayout(node).height);
     });
     var pad = 10;
@@ -805,7 +828,7 @@
       var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       r.setAttribute('x', node.position[0] * k + ox);
       r.setAttribute('y', node.position[1] * k + oy);
-      r.setAttribute('width', NODE_W * k);
+      r.setAttribute('width', nodeWidth(node) * k);
       r.setAttribute('height', portLayout(node).height * k);
       r.setAttribute('class', 'mini-node' + (state.sel[node.id] ? ' sel' : ''));
       svg.appendChild(r);
@@ -858,15 +881,27 @@
 
   /* Вписать граф в окно: позиции нодов приходят из JSON в произвольных
      координатах, поэтому первый кадр всегда центрируется по содержимому. */
+  /* Home — весь граф, F — только выделенные ноды. */
   function fitView() {
     var g = graph();
-    if (!g || !g.nodes.length) { return; }
+    if (g) { fitToNodes(g.nodes); }
+  }
+
+  function fitSelection() {
+    var g = graph();
+    var ids = selectedIds(g);
+    if (!g || !ids.length) { fitView(); return; }
+    fitToNodes(g.nodes.filter(function (n) { return ids.indexOf(n.id) >= 0; }));
+  }
+
+  function fitToNodes(nodes) {
+    if (!nodes || !nodes.length) { return; }
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    g.nodes.forEach(function (node) {
+    nodes.forEach(function (node) {
       var height = portLayout(node).height;
       minX = Math.min(minX, node.position[0]);
       minY = Math.min(minY, node.position[1]);
-      maxX = Math.max(maxX, node.position[0] + NODE_W);
+      maxX = Math.max(maxX, node.position[0] + nodeWidth(node));
       maxY = Math.max(maxY, node.position[1] + height);
     });
     var rect = el('canvas-wrap').getBoundingClientRect();
@@ -916,17 +951,54 @@
     Object.keys(columns).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (key) {
       var y = 0;
       columns[key].sort(function (a, b) { return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0); });
+      var columnWidth = 0;
       columns[key].forEach(function (n) {
         n.position = [x, y];
         y += portLayout(n).height + 36;
+        columnWidth = Math.max(columnWidth, nodeWidth(n));
       });
-      x += NODE_W + 90;
+      x += columnWidth + 70;
     });
     g.nodes.forEach(function (n) {
       call('move_node', { graph: g.id, node: n.id, x: n.position[0], y: n.position[1] });
     });
     fitView();
     toast('Ноды разложены по потоку слева направо', 'ok');
+  }
+
+  function addFrame() {
+    var g = graph();
+    if (!g) { return; }
+    var ids = selectedIds(g);
+    var x, y, w, h;
+    if (ids.length) {
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      g.nodes.forEach(function (n) {
+        if (ids.indexOf(n.id) < 0) { return; }
+        minX = Math.min(minX, n.position[0]);
+        minY = Math.min(minY, n.position[1]);
+        maxX = Math.max(maxX, n.position[0] + nodeWidth(n));
+        maxY = Math.max(maxY, n.position[1] + portLayout(n).height);
+      });
+      x = minX - 24; y = minY - 48; w = maxX - minX + 48; h = maxY - minY + 72;
+    } else {
+      var rect = el('canvas-wrap').getBoundingClientRect();
+      x = Math.round((rect.width / 2 - state.view.x) / state.view.k - 180);
+      y = Math.round((rect.height / 2 - state.view.y) / state.view.k - 110);
+      w = 360; h = 220;
+    }
+    call('add_node', { graph: g.id, type: 'gn.utility.frame', x: Math.round(x), y: Math.round(y),
+                       params: { width: Math.round(w), height: Math.round(h) } });
+  }
+
+  function startFrameResize(ev, node) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    node.params = node.params || {};
+    state.frameResize = {
+      node: node, sx: ev.clientX, sy: ev.clientY,
+      width: Number(node.params.width) || 360, height: Number(node.params.height) || 220
+    };
   }
 
   /* ---------------- взаимодействия ---------------- */
@@ -1003,6 +1075,20 @@
     g.nodes.forEach(function (n) {
       if (state.sel[n.id]) { items.push({ node: n, ox: n.position[0], oy: n.position[1] }); }
     });
+    if (node.type === 'gn.utility.frame') {
+      var seen = {};
+      items.forEach(function (item) { seen[item.node.id] = true; });
+      var fw = nodeWidth(node), fh = portLayout(node).height;
+      g.nodes.forEach(function (n) {
+        if (n.id === node.id || seen[n.id]) { return; }
+        var cx = n.position[0] + nodeWidth(n) / 2;
+        var cy = n.position[1] + portLayout(n).height / 2;
+        if (cx >= node.position[0] && cx <= node.position[0] + fw &&
+            cy >= node.position[1] && cy <= node.position[1] + fh) {
+          items.push({ node: n, ox: n.position[0], oy: n.position[1] });
+        }
+      });
+    }
     state.drag = { items: items, sx: ev.clientX, sy: ev.clientY, moved: false };
     document.body.classList.add('dragging');
     // Без render(): пересоздание DOM между mousedown и mouseup съедало
@@ -1015,6 +1101,12 @@
   }
 
   document.addEventListener('mousemove', function (ev) {
+    if (state.frameResize) {
+      var fr = state.frameResize;
+      fr.node.params.width = Math.max(120, Math.round(fr.width + (ev.clientX - fr.sx) / state.view.k));
+      fr.node.params.height = Math.max(70, Math.round(fr.height + (ev.clientY - fr.sy) / state.view.k));
+      scheduleRender();
+    }
     if (state.linkDraft) {
       var host = el('canvas-wrap').getBoundingClientRect();
       state.linkDraft.mx = ev.clientX - host.left;
@@ -1046,6 +1138,12 @@
   });
 
   document.addEventListener('mouseup', function (ev) {
+    if (state.frameResize) {
+      var fr = state.frameResize;
+      call('set_param', { graph: graph().id, node: fr.node.id, param: 'width', value: fr.node.params.width });
+      call('set_param', { graph: graph().id, node: fr.node.id, param: 'height', value: fr.node.params.height });
+      state.frameResize = null;
+    }
     if (state.linkDraft) {
       // Завершение drag: отпустил точку на входе другой ноды — связь готова.
       // Отпускание на том же выходе (обычный клик) оставляет черновик,
@@ -1076,6 +1174,7 @@
     state.drag = null;
     state.pan = null;
     state.marquee = null;
+    state.frameResize = null;
     state.linkDraft = null;
     document.body.classList.remove('dragging');
     el('canvas').classList.remove('panning');
@@ -1107,7 +1206,7 @@
       g.nodes.forEach(function (node) {
         var nx = node.position[0] * state.view.k + state.view.x + host.left;
         var ny = node.position[1] * state.view.k + state.view.y + host.top;
-        var right = nx + NODE_W * state.view.k;
+        var right = nx + nodeWidth(node) * state.view.k;
         var bottom = ny + portLayout(node).height * state.view.k;
         if (right >= x1 && nx <= x2 && bottom >= y1 && ny <= y2) { next[node.id] = true; }
       });
@@ -1118,6 +1217,61 @@
     render();
   }
 
+  function copySelection(cut) {
+    var g = graph();
+    var ids = selectedIds(g);
+    if (!g || !ids.length) { toast('Сначала выделите ноды', 'err'); return; }
+    var nodes = g.nodes.filter(function (n) { return ids.indexOf(n.id) >= 0; });
+    var links = g.links.filter(function (l) {
+      return ids.indexOf(l.from.node) >= 0 && ids.indexOf(l.to.node) >= 0;
+    });
+    state.clipboard = JSON.parse(JSON.stringify({ nodes: nodes, links: links }));
+    if (cut) { ids.forEach(function (id) { call('remove_node', { graph: g.id, node: id }); }); }
+    toast((cut ? 'Вырезано' : 'Скопировано') + ' нод: ' + ids.length, 'ok');
+  }
+
+  function pasteClipboard() {
+    var g = graph();
+    if (!g || !state.clipboard) { toast('Буфер пуст', 'err'); return; }
+    var rect = el('canvas-wrap').getBoundingClientRect();
+    var px = state.pointer ? state.pointer.x : rect.left + rect.width / 2;
+    var py = state.pointer ? state.pointer.y : rect.top + rect.height / 2;
+    var x = Math.round((px - rect.left - state.view.x) / state.view.k);
+    var y = Math.round((py - rect.top - state.view.y) / state.view.k);
+    call('paste_nodes', {
+      graph: g.id, nodes: state.clipboard.nodes, links: state.clipboard.links, x: x, y: y
+    });
+  }
+
+  function duplicateSelected() {
+    var ids = selectedIds(graph());
+    if (!ids.length) { toast('Сначала выделите ноды', 'err'); return; }
+    call('duplicate_nodes', { graph: state.active, nodes: ids });
+  }
+
+  function renameSelected() {
+    var g = graph();
+    var ids = selectedIds(g);
+    if (!g || ids.length !== 1) { toast('Выделите одну ноду для F2', 'err'); return; }
+    var node = nodeById(g, ids[0]);
+    var current = node.label || typeOf(node.type, node).label;
+    var next = prompt('Название ноды (пусто — по типу):', current);
+    if (next === null) { return; }
+    call('rename_node', { graph: g.id, node: node.id, name: next.trim() });
+  }
+
+  function ungroupSelected() {
+    var g = graph();
+    var ids = selectedIds(g).filter(function (id) { return nodeById(g, id).type === 'gn.group'; });
+    if (ids.length !== 1) { toast('Выделите одну Group-ноду', 'err'); return; }
+    call('ungroup', { graph: g.id, node: ids[0] });
+  }
+
+  function togglePalette() {
+    el('app').classList.toggle('no-palette');
+    render();
+  }
+
   function isTypingTarget(target) {
     var tag = target && target.tagName ? target.tagName : '';
     return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
@@ -1125,11 +1279,7 @@
 
   document.addEventListener('keydown', function (ev) {
     var ctrl = ev.ctrlKey || ev.metaKey;
-    if (ctrl && ev.code === 'KeyS') {
-      ev.preventDefault();
-      call('save', {});
-      return;
-    }
+    if (ctrl && ev.code === 'KeyS') { ev.preventDefault(); call('save', {}); return; }
     if (ev.key === 'Escape') {
       if (state.search) { closeNodeSearch(); return; }
       state.linkDraft = null;
@@ -1141,6 +1291,18 @@
     }
     if (isTypingTarget(ev.target)) { return; }
 
+    if (ctrl && ev.code === 'KeyZ') {
+      ev.preventDefault();
+      call(ev.shiftKey ? 'redo' : 'undo', { graph: state.active });
+      return;
+    }
+    if (ctrl && ev.code === 'KeyY') { ev.preventDefault(); call('redo', { graph: state.active }); return; }
+    if (ctrl && ev.code === 'KeyD') { ev.preventDefault(); duplicateSelected(); return; }
+    if (ctrl && ev.code === 'KeyC') { ev.preventDefault(); copySelection(false); return; }
+    if (ctrl && ev.code === 'KeyX') { ev.preventDefault(); copySelection(true); return; }
+    if (ctrl && ev.code === 'KeyV') { ev.preventDefault(); pasteClipboard(); return; }
+    if (ctrl && ev.altKey && ev.code === 'KeyG') { ev.preventDefault(); ungroupSelected(); return; }
+    if (ctrl && ev.code === 'KeyJ') { ev.preventDefault(); addFrame(); return; }
     if (ctrl && ev.code === 'KeyA') {
       ev.preventDefault();
       var all = graph();
@@ -1160,12 +1322,21 @@
       return;
     }
     if (ctrl && ev.code === 'KeyL') { ev.preventDefault(); autoLayout(); return; }
-    if (ev.shiftKey && !ctrl && ev.code === 'KeyA') {
+    if (ev.key === 'F2') { ev.preventDefault(); renameSelected(); return; }
+    if (ev.key === 'Tab') {
       ev.preventDefault();
-      openNodeSearch();
+      if (state.active && state.active.indexOf('group:') === 0 && state.crumbs[state.active]) {
+        activateGraph(state.crumbs[state.active]);
+      } else {
+        var groupIds = selectedIds(graph()).filter(function (id) { return nodeById(graph(), id).type === 'gn.group'; });
+        if (groupIds.length === 1) { openGroup(state.active, nodeById(graph(), groupIds[0]).params.group); }
+      }
       return;
     }
-    if (ev.code === 'KeyF' || ev.key === 'Home') { ev.preventDefault(); fitView(); return; }
+    if (!ctrl && !ev.altKey && !ev.shiftKey && ev.code === 'KeyN') { ev.preventDefault(); togglePalette(); return; }
+    if (ev.shiftKey && !ctrl && ev.code === 'KeyA') { ev.preventDefault(); openNodeSearch(); return; }
+    if (ev.code === 'KeyF') { ev.preventDefault(); fitSelection(); return; }
+    if (ev.key === 'Home') { ev.preventDefault(); fitView(); return; }
 
     // Del/Backspace вне поля ввода — удалить выделенные ноды.
     if (ev.key === 'Delete' || ev.key === 'Backspace') {
@@ -1175,6 +1346,10 @@
       ids.forEach(function (id) { call('remove_node', { graph: g.id, node: id }); });
       state.sel = {};
     }
+  });
+
+  el('canvas').addEventListener('mousemove', function (ev) {
+    state.pointer = { x: ev.clientX, y: ev.clientY };
   });
 
   el('canvas').addEventListener('mousedown', function (ev) {
@@ -1454,7 +1629,15 @@
   el('btn-save').addEventListener('click', function () { call('save', {}); });
   el('btn-reload').addEventListener('click', function () { call('reload', {}); });
   el('btn-fit').addEventListener('click', fitView);
+  el('btn-fit-selection').addEventListener('click', fitSelection);
   el('btn-layout').addEventListener('click', autoLayout);
+  el('btn-add-menu').addEventListener('click', function () { openNodeSearch(); });
+  el('btn-undo').addEventListener('click', function () { call('undo', { graph: state.active }); });
+  el('btn-redo').addEventListener('click', function () { call('redo', { graph: state.active }); });
+  el('btn-rename-node').addEventListener('click', renameSelected);
+  el('btn-frame').addEventListener('click', addFrame);
+  el('btn-ungroup').addEventListener('click', ungroupSelected);
+  el('btn-palette').addEventListener('click', togglePalette);
   el('btn-clear').addEventListener('click', function () { call('clear_output', { graph: state.active }); });
   el('btn-export').addEventListener('click', function () {
     var path = el('path-input').value || pathFor('exports', 'exported_graph.json');
