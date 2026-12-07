@@ -29,7 +29,7 @@ module GN
       raise UnknownNodeError, "неизвестный тип ноды: #{type}" if klass.nil?
 
       node_id = unique_id(id || default_id(type))
-      node = klass.new(id: node_id, graph: self, params: params, position: position, label: label)
+      node = klass.new(id: node_id, graph: self, params: deep_copy(params || {}), position: position, label: label)
       @nodes[node_id] = node
       node
     end
@@ -236,6 +236,20 @@ module GN
         suffix += 1
       end
       candidate
+    end
+
+    # Параметры нод — вложенные JSON-значения. Копируем их при создании,
+    # чтобы Duplicate/Paste не связывал оригинал и копию общим Hash/Array.
+    # Объекты SketchUp/GN::Geometry не дублируются: ноды только читают их.
+    def deep_copy(value)
+      case value
+      when Hash
+        value.each_with_object({}) { |(key, item), copy| copy[key] = deep_copy(item) }
+      when Array
+        value.map { |item| deep_copy(item) }
+      else
+        value
+      end
     end
 
     def default_id(type)

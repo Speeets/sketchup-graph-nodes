@@ -672,7 +672,23 @@ module GN
           api.dispatch('redo', { 'graph' => SCRATCH })
           api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => pasted_id })
 
-          { 'duplicate' => new_id, 'paste_position' => [400, 500], 'label' => label }
+          # Параметры дубликата независимы от оригинала (Cylinder из bug-report).
+          iso = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.primitives.cylinder',
+                                          'id' => 'iso_cyl', 'params' => { 'radius' => 30.0, 'origin' => [60, 60, 0] } })
+          raise 'исходный Cylinder не добавлен' unless iso['ok']
+          iso_dup = api.dispatch('duplicate_nodes', { 'graph' => SCRATCH, 'nodes' => ['iso_cyl'] })
+          iso_id = iso_dup['new_ids'].first
+          api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => iso_id, 'param' => 'radius', 'value' => 45.0 })
+          api.dispatch('set_param', { 'graph' => SCRATCH, 'node' => iso_id, 'param' => 'origin', 'value' => [1140, 60, 0] })
+          nodes_now = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['nodes']
+          original_params = nodes_now.find { |n| n['id'] == 'iso_cyl' }['params']
+          duplicate_params = nodes_now.find { |n| n['id'] == iso_id }['params']
+          raise "оригинал изменился вслед за копией: #{original_params}" unless original_params['radius'] == 30.0 && original_params['origin'] == [60, 60, 0]
+          raise "копия не изменилась: #{duplicate_params}" unless duplicate_params['radius'] == 45.0 && duplicate_params['origin'] == [1140, 60, 0]
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => 'iso_cyl' })
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => iso_id })
+
+          { 'duplicate' => new_id, 'paste_position' => [400, 500], 'label' => label, 'params_isolated' => true }
         end
 
         check(results, '16d_ungroup') do
