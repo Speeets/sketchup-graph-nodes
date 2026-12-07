@@ -37,7 +37,8 @@ module GN
                         move_node link unlink rename_graph new_graph duplicate_graph remove_graph
                         apply preview hide_preview save reload export import clear_output
                         groups create_group remove_group update_group export_group import_group
-                        group_catalog rename_node paste_nodes duplicate_nodes undo redo ungroup]
+                        group_catalog rename_node paste_nodes duplicate_nodes undo redo ungroup
+                        insert_reroute move_nodes]
           extra = GN::UI::Api::COMMANDS - declared
           raise "в списке команд есть лишнее: #{extra.join(', ')}" unless extra.empty?
 
@@ -713,6 +714,37 @@ module GN
           api.dispatch('clear_output', { 'graph' => SCRATCH })
 
           { 'expanded_nodes' => types.length, 'width_mm' => width.round(1) }
+        end
+
+        check(results, '16e_reroute_batch') do
+          before = api.dispatch('graph', { 'graph' => SCRATCH })['graph']['links'].length
+          inserted = api.dispatch('insert_reroute', { 'graph' => SCRATCH,
+                                                      'from' => { 'node' => 'grid', 'port' => 'geometry' },
+                                                      'to' => { 'node' => 'out', 'port' => 'geometry' },
+                                                      'x' => 40, 'y' => 80 })
+          raise "insert_reroute: #{inserted['message'] || inserted['error']}" unless inserted['ok']
+          reroute = inserted['new_ids'].first
+          links = inserted['graph']['links']
+          raise 'исходная связь не заменена' unless links.length == before + 1
+          raise 'Reroute не стоит между grid и out' unless links.any? { |l| l['from']['node'] == 'grid' && l['to']['node'] == reroute } &&
+                                                             links.any? { |l| l['from']['node'] == reroute && l['to']['node'] == 'out' }
+
+          undone = api.dispatch('undo', { 'graph' => SCRATCH })
+          raise 'undo Reroute не прошёл' unless undone['ok'] && undone['graph']['nodes'].none? { |n| n['id'] == reroute }
+          api.dispatch('redo', { 'graph' => SCRATCH })
+
+          moved = api.dispatch('move_nodes', { 'graph' => SCRATCH, 'moves' => [
+            { 'node' => 'grid', 'x' => -400, 'y' => 100 },
+            { 'node' => reroute, 'x' => 40, 'y' => 100 }
+          ] })
+          raise "move_nodes: #{moved['message'] || moved['error']}" unless moved['ok']
+          grid_pos = moved['graph']['nodes'].find { |n| n['id'] == 'grid' }['position']
+          rr_pos = moved['graph']['nodes'].find { |n| n['id'] == reroute }['position']
+          raise 'batch positions не применены' unless grid_pos == [-400, 100] && rr_pos == [40, 100]
+          api.dispatch('undo', { 'graph' => SCRATCH })
+          api.dispatch('remove_node', { 'graph' => SCRATCH, 'node' => reroute })
+
+          { 'reroute' => reroute, 'batch_positions' => [grid_pos, rr_pos] }
         end
 
         check(results, '17_уборка_за_собой') do

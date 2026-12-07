@@ -12,10 +12,10 @@ module GN
     module Api
       MUTATING = %w[set_param add_node remove_node link unlink rename_graph move_node rename_node
                     new_graph duplicate_graph remove_graph paste_nodes duplicate_nodes undo redo ungroup
-                    create_group remove_group update_group import_group].freeze
+                    insert_reroute move_nodes create_group remove_group update_group import_group].freeze
 
       HISTORY = %w[set_param add_node remove_node move_node link unlink rename_node
-                   paste_nodes duplicate_nodes ungroup].freeze
+                   paste_nodes duplicate_nodes ungroup insert_reroute move_nodes].freeze
 
       # Единственный список команд, которые мост пропускает к Api. Всё, чего
       # здесь нет, возвращается как ошибка, а не как NoMethodError.
@@ -26,7 +26,8 @@ module GN
                     export import clear_output
                     groups create_group remove_group update_group
                     export_group import_group group_catalog
-                    rename_node paste_nodes duplicate_nodes undo redo ungroup].freeze
+                    rename_node paste_nodes duplicate_nodes undo redo ungroup
+                    insert_reroute move_nodes].freeze
 
       class << self
         def dispatch(command, payload)
@@ -225,6 +226,43 @@ module GN
             raise
           end
           ok_payload(target, note: "группа #{definition.id} развёрнута")
+        end
+
+        def move_nodes(payload)
+          target = find_graph(payload['graph'])
+          before = target.to_h
+          begin
+            Array(payload['moves']).each do |move|
+              node = target.nodes[move['node'].to_s]
+              raise GraphError, "нода не найдена: #{move['node']}" if node.nil?
+
+              node.position = [GN.num(move['x']), GN.num(move['y'])]
+            end
+          rescue StandardError
+            restore_graph_snapshot(target, before)
+            raise
+          end
+          ok_payload(target, note: "перемещено нод: #{Array(payload['moves']).length}")
+        end
+
+        # Атомарная вставка Reroute в существующую связь: один вызов и один
+        # шаг истории, без промежуточного состояния «вторая связь не создана».
+        def insert_reroute(payload)
+          target = find_graph(payload['graph'])
+          from = payload['from'] || {}
+          to = payload['to'] || {}
+          before = target.to_h
+          begin
+            node = target.add_node('gn.utility.reroute',
+                                   position: [GN.num(payload['x']), GN.num(payload['y'])])
+            target.link(from['node'], from['port'], node.id, 'value')
+            target.link(node.id, 'value', to['node'], to['port'])
+            target.order
+            ok_payload(target, note: 'Reroute вставлен').merge('new_ids' => [node.id])
+          rescue StandardError
+            restore_graph_snapshot(target, before)
+            raise
+          end
         end
 
         def add_node(payload)

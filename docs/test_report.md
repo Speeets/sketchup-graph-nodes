@@ -1,12 +1,12 @@
 # Отчёт тестов GraphNodes
 
-- Дата: 2026-12-07 17:56
-- GraphNodes 1.2.0 / JSON schema 1
+- Дата: 2026-12-07 20:25
+- GraphNodes 1.3.0 / JSON schema 1
 - SketchUp 26.2.243 / Ruby 3.2.2
 - Модель: (без имени)
 - Типов нод: registry 32 / палитра 29
-- Команд интерфейса: 36
-- Итог Ruby-проверок: ALL PASS (65/65)
+- Команд интерфейса: 38
+- Итог Ruby-проверок: ALL PASS (66/66)
 
 ## Смоук-тест ядра (GN::SmokeTest)
 
@@ -45,19 +45,19 @@
 | 11_цикл_в_графе | PASS | {"message":"в графе есть цикл: tr_a → tr_b → tr_a"} |
 | 12_несовместимый_порт | PASS | {"rejected":"несовместимые типы портов: val.float (float) → inst.points (geometry)"} |
 | 13_ошибка_компонента | PASS | {"error":"нода comp: компонент «ЕТОГО_КОМПОНЕНТА_НЕТ» не найден в модели (доступны: GN_TEST_BRICK, GN component #t-output-comp-out"} |
-| 14_undo_откатывает_всё | PASS | {"container_before":74783,"container_after_rebuild":75355,"restored_by_undo":74783} |
+| 14_undo_откатывает_всё | PASS | {"container_before":89295,"container_after_rebuild":89867,"restored_by_undo":89295} |
 | 15_overlay_предпросмотр | PASS | {"shown":18,"enabled":true,"overlays_total":4} |
-| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.135,"cleaned":1} |
+| 16_нагрузка_1000_экземпляров | PASS | {"instances":1000,"seconds":0.137,"cleaned":1} |
 | 17_финальное_демо_в_модели | PASS | {"instances":18,"containers":["GraphNodes · Демо массив"]} |
 | 18_очистка_предпросмотра | PASS | {"registered":false,"visible":false} |
 
 ## Тесты редактора (GN::UiTest)
 
-Итог: ALL PASS (29/29)
+Итог: ALL PASS (30/30)
 
 | Проверка | Результат | Детали |
 | --- | --- | --- |
-| 01_реестр_команд | PASS | {"commands":36,"unknown_rejected":true} |
+| 01_реестр_команд | PASS | {"commands":38,"unknown_rejected":true} |
 | 02_дескрипторы_палитры | PASS | {"types":29,"categories":7} |
 | 03_чтение_модели_и_статус | PASS | {"graphs":2,"state_keys":["graphs","managed","model","preview","root_entities","selection","su"]} |
 | 04_новый_граф | PASS | {"nodes":2,"links":1,"graphs":3} |
@@ -68,7 +68,7 @@
 | 09_связь_заменяет_связь | PASS | {"links_per_input":1,"faces_after_box":6,"problems_after_unlink":1} |
 | 10_копия_графа | PASS | {"copy_id":"gn-ui-test-copy","graphs_after":3} |
 | 11_экспорт_импорт_файла | PASS | {"bytes":772,"nodes":2,"identical":true} |
-| 12_хранение_в_модели | PASS | {"bytes":2476,"graphs":3} |
+| 12_хранение_в_модели | PASS | {"bytes":2982,"graphs":3} |
 | 13_предпросмотр_без_записи | PASS | {"shown":6,"root_delta":0} |
 | 13b_кэш_предпросмотра | PASS | {"hits":1,"evaluated":1} |
 | 13c_диапазоны_слайдеров | PASS | {"slider_ports":21} |
@@ -84,6 +84,7 @@
 | 16b_цикл_не_сохраняется | PASS | {"rejected":"CycleError","links_unchanged":true} |
 | 16c_clipboard_history_labels | PASS | {"duplicate":"grid-1","paste_position":[400,500],"label":"Моя нода","params_isolated":true} |
 | 16d_ungroup | PASS | {"expanded_nodes":4,"width_mm":200.0} |
+| 16e_reroute_batch | PASS | {"reroute":"reroute","batch_positions":[[-400.0,100.0],[40.0,100.0]]} |
 | 17_уборка_за_собой | PASS | {"root_after":2,"root_before":2,"graphs_left":2,"groups_left":2} |
 | 18_удаление_последнего_графа | PASS | {"empty_after_remove":true,"empty_after_reload":true} |
 
@@ -92,14 +93,14 @@
 
 | Показатель | Значение |
 | --- | --- |
-| Нодов на холсте | 6 |
-| Портов | 32 |
-| Связей нарисовано | 2 |
-| Полей ввода параметров | 43 |
-| Слайдеров диапазонов | 14 |
-| Пунктов палитры | 31 |
+| Нодов на холсте | 9 |
+| Портов | 51 |
+| Связей нарисовано | 4 |
+| Полей ввода параметров | 69 |
+| Слайдеров диапазонов | 23 |
+| Пунктов палитры | 32 |
 | Активный граф | demo-scatter |
-| Масштаб холста | 0.889 |
+| Масштаб холста | 0.383 |
 | Команд через мост | 50 |
 | JS-ошибок | 0 |
 

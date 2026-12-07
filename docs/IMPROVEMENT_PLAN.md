@@ -1,7 +1,7 @@
 # План улучшения GraphNodes
 
-Актуальная база: **1.2.0**, 32 зарегистрированных типа (29 в палитре),
-35 команд Api, **65/65 PASS** и CEF без JS-ошибок. Документ отделяет уже
+Актуальная база: **1.3.0**, 32 зарегистрированных типа (29 в палитре),
+37 команд Api, **66/66 PASS** и CEF без JS-ошибок. Документ отделяет уже
 закрытые ошибки от следующих этапов, чтобы roadmap не превращался в список желаний.
 
 ## 1. Что исправлено в этом аудите
@@ -16,6 +16,7 @@
 | UI | снятое/чужое выделение, XSS через problems, failure chains, повторный вход в группу, graph activation, drag/blur |
 | Blender workflow | тема Geometry Nodes, clipboard/Undo/Redo, labels, Ungroup, Frame, Fit Selected, N sidebar |
 | Переносимость | нет зашитых `D:/test/...`, exports в `tmp/`, каталоги создаются, uninstall исправлен |
+| Связи/навигация | атомарный `insert_reroute`, batch `move_nodes`, port-aware Add, minimap drag |
 | Тесты | graph_id-изоляция, heavy id, исходный demo_graph, exported symbols, snapshot sync, 60/60 |
 
 Остаточный риск: тайминг событий CEF и стоимость fingerprint на очень больших
@@ -39,7 +40,7 @@
 1. Browser/CEF tests: Ctrl-deselect, A→B с общими ID, Group→parent→Group,
    XSS-ID, failure chain, Alt+Reroute, compatibility matrix, Fit/resize.
 2. Атомарная Ruby-команда `insert_reroute` вместо трёх JS-вызовов; batch
-   `move_nodes` вместо N запросов при group drag/autolayout.
+   `move_nodes` вместо N запросов при group drag/autolayout — **выполнено**.
 3. rAF и частичное обновление node transforms/link paths вместо полного DOM
    на каждый mousemove. Цель: 100 нод без заметного подвисания CEF.
 
@@ -52,7 +53,7 @@
    в cursor-world position.
 2. Graph-edit Undo/Redo снапшотами Api отдельно от SketchUp geometry Undo.
 3. Group naming, Tab enter/exit, Ungroup; компактный typed Reroute.
-4. Port-aware search при отпускании draft-связи с автоподключением.
+4. Port-aware search при отпускании draft-связи с автоподключением — **выполнено**.
 
 **Критерий:** clipboard не создаёт коллизий ID/циклов; Undo не меняет геометрию
 пользователя; группа и Reroute сохраняют типы и cache signatures.
@@ -61,7 +62,7 @@
 
 1. Frame-ноды (Ctrl+J), labels/comments/custom colors, Frame Selected (F).
 2. Dynamic multi-input `Join Geometry` с ordered slots и миграцией старого `a/b`.
-3. Minimap drag + resize, сохранение UI/camera/collapsed в JSON per graph.
+3. Minimap drag + resize — **выполнено**; сохранение UI/camera/collapsed в JSON per graph.
 
 **Критерий:** старые JSON читаются без миграции вручную, multi-input не смешивает
 домены без явного правила, UI-метаданные не меняют вычислительные signatures.

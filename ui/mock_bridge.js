@@ -270,6 +270,21 @@
         return { ok: true, graph: g, problems: problemsFor(g) };
       }
       if (cmd === 'ungroup') { return { ok: false, message: 'Ungroup доступен только в живой SketchUp' }; }
+      if (cmd === 'move_nodes') {
+        (args.moves || []).forEach(function (move) {
+          var moved = node(g, move.node);
+          if (moved) { moved.position = [move.x || 0, move.y || 0]; }
+        });
+        return { ok: true, graph: g, problems: problemsFor(g) };
+      }
+      if (cmd === 'insert_reroute') {
+        var rr = nextNodeId(g, 'gn.utility.reroute');
+        g.nodes.push({ id: rr, type: 'gn.utility.reroute', position: [args.x || 0, args.y || 0], params: {} });
+        g.links = g.links.filter(function (l) { return !(l.to.node === args.to.node && l.to.port === args.to.port); });
+        g.links.push({ from: args.from, to: { node: rr, port: 'value' }, index: 0 });
+        g.links.push({ from: { node: rr, port: 'value' }, to: args.to, index: 0 });
+        return { ok: true, graph: g, problems: problemsFor(g), new_ids: [rr] };
+      }
       if (cmd === 'preview') {
         return { ok: true, shown: 0, text: 'предпросмотр — mock' };
       }
@@ -318,7 +333,7 @@
       var result = this.execute(cmd, args);
       if (result.ok && g && {
         set_param: 1, add_node: 1, remove_node: 1, move_node: 1, link: 1, unlink: 1,
-        rename_node: 1, paste_nodes: 1, duplicate_nodes: 1
+        rename_node: 1, paste_nodes: 1, duplicate_nodes: 1, insert_reroute: 1, move_nodes: 1
       }[cmd]) {
         remember(g, before);
       }

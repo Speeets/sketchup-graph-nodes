@@ -149,7 +149,8 @@
     view: { x: 60, y: 40, k: 1 },
     linkDraft: null, drag: null, pan: null,
     sel: {}, marquee: null, collapsed: {}, advanced: {}, minimap: null,
-    search: null, paths: {}, views: {}, frameResize: null, clipboard: null, pointer: null
+    search: null, paths: {}, views: {}, frameResize: null, clipboard: null, pointer: null,
+    minimapDrag: false
   };
 
   function el(id) { return document.getElementById(id); }
@@ -712,22 +713,11 @@
     var host = el('canvas-wrap').getBoundingClientRect();
     var x = Math.round((ev.clientX - host.left - state.view.x) / state.view.k);
     var y = Math.round((ev.clientY - host.top - state.view.y) / state.view.k);
-    var before = {};
-    g.nodes.forEach(function (n) { before[n.id] = true; });
-    call('add_node', { graph: g.id, type: 'gn.utility.reroute', x: x, y: y }).then(ensureOk).then(function (res) {
-      var added = null;
-      (res.graph.nodes || []).forEach(function (n) { if (!before[n.id]) { added = n.id; } });
-      if (!added) { throw new Error('Reroute не создан'); }
-      return call('link', {
-        graph: g.id, from: { node: link.from.node, port: link.from.port },
-        to: { node: added, port: 'value' }
-      }).then(ensureOk).then(function () {
-        return call('link', {
-          graph: g.id, from: { node: added, port: 'value' },
-          to: { node: link.to.node, port: link.to.port }
-        });
-      });
-    }).catch(function () { /* ошибка уже показана call() */ });
+    // Одна атомарная команда Ruby: без промежуточных состояний и с одним undo.
+    call('insert_reroute', {
+      graph: g.id, from: { node: link.from.node, port: link.from.port },
+      to: { node: link.to.node, port: link.to.port }, x: x, y: y
+    }).then(ensureOk).catch(function () { /* ошибка уже показана call() */ });
   }
 
   function portTypeOf(nodeId, portName, kind) {
@@ -852,10 +842,9 @@
 
   window.addEventListener('resize', function () { renderMinimap(graph()); });
 
-  el('minimap').addEventListener('mousedown', function (ev) {
+  function centerMinimap(ev) {
     var m = state.minimap;
     if (!m) { return; }
-    ev.stopPropagation();
     var rect = el('minimap').getBoundingClientRect();
     var worldX = (ev.clientX - rect.left - m.ox) / m.k;
     var worldY = (ev.clientY - rect.top - m.oy) / m.k;
@@ -863,7 +852,15 @@
     state.view.x = host.width / 2 - worldX * state.view.k;
     state.view.y = host.height / 2 - worldY * state.view.k;
     el('canvas').style.backgroundPosition = state.view.x + 'px ' + state.view.y + 'px';
-    render();
+    scheduleRender();
+  }
+
+  el('minimap').addEventListener('mousedown', function (ev) {
+    if (!state.minimap) { return; }
+    ev.stopPropagation();
+    ev.preventDefault();
+    state.minimapDrag = true;
+    centerMinimap(ev);
   });
 
   function esc(text) {    return String(text === undefined || text === null ? '' : text)
@@ -959,8 +956,9 @@
       });
       x += columnWidth + 70;
     });
-    g.nodes.forEach(function (n) {
-      call('move_node', { graph: g.id, node: n.id, x: n.position[0], y: n.position[1] });
+    call('move_nodes', {
+      graph: g.id,
+      moves: g.nodes.map(function (n) { return { node: n.id, x: n.position[0], y: n.position[1] }; })
     });
     fitView();
     toast('Ноды разложены по потоку слева направо', 'ok');
@@ -1101,6 +1099,7 @@
   }
 
   document.addEventListener('mousemove', function (ev) {
+    if (state.minimapDrag) { centerMinimap(ev); }
     if (state.frameResize) {
       var fr = state.frameResize;
       fr.node.params.width = Math.max(120, Math.round(fr.width + (ev.clientX - fr.sx) / state.view.k));
@@ -1138,6 +1137,7 @@
   });
 
   document.addEventListener('mouseup', function (ev) {
+    state.minimapDrag = false;
     if (state.frameResize) {
       var fr = state.frameResize;
       call('set_param', { graph: graph().id, node: fr.node.id, param: 'width', value: fr.node.params.width });
@@ -1151,6 +1151,15 @@
       var target = ev.target.closest ? ev.target.closest('.port.in') : null;
       if (target && target.dataset.node !== state.linkDraft.node) {
         completeLink(target.dataset.node, target.dataset.port);
+      } else if (!target && !(ev.target.closest && ev.target.closest('.node'))) {
+        // Blender: отпускание провода на пустом холсте открывает Add только
+        // с нодами, которые совместимы с типом исходного выхода.
+        var draft = state.linkDraft;
+        state.linkDraft = null;
+        clearCompatible();
+        renderGhost();
+        openNodeSearch(ev.clientX, ev.clientY, draft);
+        return;
       }
     }
     if (state.marquee) {
@@ -1159,8 +1168,11 @@
     if (state.drag) {
       if (state.drag.moved) {
         var g = graph();
-        state.drag.items.forEach(function (item) {
-          call('move_node', { graph: g.id, node: item.node.id, x: item.node.position[0], y: item.node.position[1] });
+        call('move_nodes', {
+          graph: g.id,
+          moves: state.drag.items.map(function (item) {
+            return { node: item.node.id, x: item.node.position[0], y: item.node.position[1] };
+          })
         });
       }
       state.drag = null;
@@ -1175,6 +1187,7 @@
     state.pan = null;
     state.marquee = null;
     state.frameResize = null;
+    state.minimapDrag = false;
     state.linkDraft = null;
     document.body.classList.remove('dragging');
     el('canvas').classList.remove('panning');
@@ -1397,14 +1410,17 @@
 
   function searchItems(filter) {
     var query = (filter || '').toLowerCase();
+    var link = state.search && state.search.link;
     var items = [];
     state.types.forEach(function (t) {
+      if (link && !(t.inputs || []).some(function (p) { return jsCompatible(link.type, p.type); })) { return; }
       var haystack = (t.label + ' ' + t.type + ' ' + t.category + ' ' + (t.aliases || []).join(' ')).toLowerCase();
       if (!query || haystack.indexOf(query) >= 0) {
         items.push({ type: t.type, label: t.label, category: t.category, description: t.description });
       }
     });
     state.groups.forEach(function (group) {
+      if (link && !(group.inputs || []).some(function (p) { return jsCompatible(link.type, p.type); })) { return; }
       var label = group.name || group.id;
       if (query && (label + ' gn.group ' + group.id).toLowerCase().indexOf(query) < 0) { return; }
       items.push({ type: 'gn.group', group: group.id, label: label, category: 'Группы' });
@@ -1434,7 +1450,7 @@
     if (active && active.scrollIntoView) { active.scrollIntoView({ block: 'nearest' }); }
   }
 
-  function openNodeSearch(clientX, clientY) {
+  function openNodeSearch(clientX, clientY, linkDraft) {
     if (!graph()) { toast('Сначала создайте граф', 'err'); return; }
     var host = el('canvas-wrap').getBoundingClientRect();
     var x = clientX === undefined ? host.left + host.width / 2 : clientX;
@@ -1442,7 +1458,7 @@
     state.search = {
       worldX: Math.round((x - host.left - state.view.x) / state.view.k),
       worldY: Math.round((y - host.top - state.view.y) / state.view.k),
-      index: 0, items: []
+      index: 0, items: [], link: linkDraft || null
     };
     var box = el('node-search');
     box.classList.remove('hidden');
@@ -1459,10 +1475,27 @@
     if (!state.search || !item) { return; }
     var g = graph();
     var x = state.search.worldX, y = state.search.worldY;
+    var link = state.search.link;
+    var before = {};
+    g.nodes.forEach(function (n) { before[n.id] = true; });
     closeNodeSearch();
     call('add_node', {
       graph: g.id, type: item.type, x: x, y: y,
       params: item.group ? { group: item.group } : {}
+    }).then(ensureOk).then(function (res) {
+      if (!link) { return; }
+      var added = null;
+      (res.graph.nodes || []).forEach(function (n) { if (!before[n.id]) { added = n; } });
+      if (!added) { return; }
+      var ports = typeOf(added.type, added).inputs || [];
+      var target = null;
+      for (var i = 0; i < ports.length; i++) {
+        if (jsCompatible(link.type, ports[i].type)) { target = ports[i]; break; }
+      }
+      if (target) {
+        call('link', { graph: g.id, from: { node: link.node, port: link.port },
+                       to: { node: added.id, port: target.name } });
+      }
     });
   }
 
