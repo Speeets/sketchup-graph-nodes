@@ -31,6 +31,7 @@ module GN
           '   Снапшот типов нод и графа для mock-режима интерфейса.',
           "   Обновлять этим же вызовом после изменения портов. */",
           'window.GN_MOCK_TYPES = ' + ::JSON.generate(types) + ';',
+          'window.GN_MOCK_GROUPS = ' + ::JSON.generate(GN::GroupLibrary.all.map(&:summary)) + ';',
           'window.GN_MOCK_GRAPH = ' + ::JSON.generate(graph.to_h) + ';'
         ].join("\n")
 

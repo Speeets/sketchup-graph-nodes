@@ -13,7 +13,8 @@ Blender-режим холста и редактирование графа.
 - `F2` — пользовательские labels вне cache signatures; `F` — Fit Selected,
   `Home` — Fit All; `Tab` — вход/выход Group; `Ctrl+Alt+G` — Ungroup.
 - `Ctrl+J` — Frame с resize и переносом содержимого; компактный Reroute.
-- Проверка: **34 smoke + 29 UI = 63/63 PASS**, CEF 0 JS-ошибок.
+- Пример `furniture-set.json`: стул и стол как bundle с двумя группами.
+- Проверка: **35 smoke + 29 UI = 64/64 PASS**, CEF 0 JS-ошибок.
 
 ## 1.0.0 — 2026-12-04
 

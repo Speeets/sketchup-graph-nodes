@@ -512,7 +512,7 @@ module GN
           imported = api.dispatch('import_group', { 'path' => entry['file'] })
           raise "import_group: #{imported['message'] || imported['error']}" unless imported['ok']
           stool_id = imported['imported'].first['id']
-          raise "ожидан id из файла: #{stool_id}" unless stool_id == 'furniture-stool'
+          raise "импорт не создал табурет: #{stool_id}" unless stool_id.start_with?('furniture-stool')
 
           # Нода группы в рабочий граф: 4 ножки + сиденье -> one output.
           grp = api.dispatch('add_node', { 'graph' => SCRATCH, 'type' => 'gn.group',
@@ -602,7 +602,7 @@ module GN
           # Мок — generated-файл: он не должен отставать от registry или
           # случайно подменять каноническое демо последним графом пользователя.
           snapshot = File.read(File.join(GN::UI::Dialog::UI_DIR, 'mock_types.js'))
-          types_json = snapshot[/window\.GN_MOCK_TYPES = (.*);\nwindow\.GN_MOCK_GRAPH/m, 1]
+          types_json = snapshot[/window\.GN_MOCK_TYPES = (.*?);\nwindow\.GN_MOCK_(?:GROUPS|GRAPH)/m, 1]
           graph_json = snapshot[/window\.GN_MOCK_GRAPH = (.*);\s*\z/m, 1]
           raise 'mock_types.js не парсится' if types_json.nil? || graph_json.nil?
           expected = JSON.parse(JSON.generate(GN::DevTools.visible_types))

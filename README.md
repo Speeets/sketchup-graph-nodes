@@ -7,7 +7,7 @@
 Рабочий разрез: `Component → Grid Points → Random → Map Range →
 Instance on Points → Group Output` + окно редактора графа (`UI::HtmlDialog`,
 свой холст нодов без внешних библиотек). **31 тип нод** (28 в палитре),
-35 команд интерфейса, **63 автотеста**, 1000 экземпляров за ~0,09 с.
+35 команд интерфейса, **64 автотеста**, 1000 экземпляров за ~0,09 с.
 Горячие петли (хэш, шум, маски, KD-tree, топосорт и подписи кэша) — на C++
 через `Fiddle`, с чистым Ruby-фолбэком без DLL.
 Готовые пакеты мебели (`examples/packages`): табурет, стол, сетка.
@@ -77,7 +77,7 @@ ui/app.js              холст: связи/Reroute, Shift+A, раскладк
 ui/styles.css          тёмная тема
 ui/mock_types.js       снимок типов нод + графа для работы вне SketchUp
 ui/mock_bridge.js      in-memory версия Api: интерфейс открывается в браузере
-tests/smoke_test.rb    34 проверки ядра внутри живой модели
+tests/smoke_test.rb    35 проверок ядра внутри живой модели
 tests/ui_test.rb       29 проверок слоя редактора
 tests/report.rb        совместный markdown-отчёт обоих наборов
 examples/              готовые графы (.json)
@@ -159,6 +159,8 @@ examples/              готовые графы (.json)
 из 825 кирпичей 120×60×60 (`Grid → Transform → Instance on Points → Output`).
 Для него нужен компонент `Kirpich 120`; для `examples/scatter_grid.json` —
 `GN_TEST_BRICK` (его создаёт демо/тесты). Пакеты Box/Cylinder самодостаточны.
+`examples/graphs/furniture-set.json` — стул и стол из пакетов `furniture-stool`
+и `furniture-table`, со смещением стула через `Combine XYZ → Transform`.
 
 Схема JSON и правила типов портов: [GRAPH_SCHEMA.md](GRAPH_SCHEMA.md).
 
@@ -252,7 +254,7 @@ GN::Report.run      # оба набора + запрос состояния хо
 GN::Report.finish   # вторым вызовом: дописывает раздел про CEF
 ```
 
-Ядро, `GN::SmokeTest` — **34 проверки** в живой модели: единицы, поля и seed,
+Ядро, `GN::SmokeTest` — **35 проверок** в живой модели: единицы, поля и seed,
 JSON round-trip в файл, хранение в `AttributeDictionary`, пересборка и число
 экземпляров, изоляция, идемпотентность, детерминизм трансформаций,
 однократное выполнение нод (кэш), персистентный кэш грязных веток,
@@ -280,7 +282,7 @@ Reroute и self-loop, component/dry-run/empty output lifecycle, атрибуты
 пользовательские labels, Ungroup, изоляция геометрии пользователя,
 уборка графов и групп за собой.
 
-Текущий прогон (SketchUp 26.2.243, Ruby 3.2.2): **63/63 PASS**.
+Текущий прогон (SketchUp 26.2.243, Ruby 3.2.2): **64/64 PASS**.
 Точное время нагрузки и CEF-метрики: `docs/test_report.md`. Методика: `docs/TESTING.md`.
 
 Самописные правила: тесты не сохраняют модель и не трогают геометрию

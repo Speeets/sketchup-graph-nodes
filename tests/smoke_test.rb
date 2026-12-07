@@ -663,6 +663,29 @@ module GN
           { 'outputs' => outputs, 'label' => restored.label }
         end
 
+        check(results, '10r_furniture_bundle') do
+          # Пример стула и стола открывается на чистой библиотеке: определения
+          # групп загружаются до родительского графа, размеры в мм детерминированы.
+          original = GN::GroupLibrary.all
+          begin
+            GN::GroupLibrary.clear
+            graphs, groups = GN::Serializer.import_bundle('D:/test/gn_nodes/examples/graphs/furniture-set.json')
+            raise "нужны две группы: #{groups.map(&:id)}" unless groups.map(&:id).sort == %w[furniture-stool furniture-table]
+            graph = graphs.first
+            raise 'graph furniture-set не найден' unless graph && graph.id == 'furniture-set'
+
+            run = Run.new(graph, model, dry: true)
+            stool = run.node_outputs(graph.nodes['out'])['geometry'].summary['bbox_mm']
+            table = run.node_outputs(graph.nodes['out_table'])['geometry'].summary['bbox_mm']
+            raise "стул: #{stool}" unless stool['max'] == [320.0, 320.0, 480.0]
+            raise "стол: #{table}" unless table['min'] == [1600.0, 0.0, 0.0] && table['max'] == [2800.0, 700.0, 760.0]
+
+            { 'stool_mm' => stool['max'], 'table_mm' => table['max'], 'nodes' => graph.nodes.length }
+          ensure
+            GN::GroupLibrary.replace_all(original)
+          end
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.

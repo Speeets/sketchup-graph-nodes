@@ -112,7 +112,10 @@ module GN
         path
       end
 
-      def load_json_file(path)
+      def load_json_file(path, model: Sketchup.active_model)
+        # Одиночный граф может содержать Group-ноды: их динамические порты
+        # доступны только после загрузки определений из текущей модели.
+        GN::GroupLibrary.ensure_loaded(model)
         Graph.from_h(::JSON.parse(File.binread(path)))
       end
 
