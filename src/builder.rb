@@ -36,10 +36,22 @@ module GN
         write_faces(entities, geometry)
         write_edges(entities, geometry)
         write_vertices(entities, geometry)
-        write_instances(entities, geometry)
+        write_instances(entities, geometry, graph_id: graph_id, node_id: node_id)
 
         apply_layer(container, layer)
         container
+      end
+
+      # Создаёт/переиспользует определение для instance-примитива и записывает
+      # геометрию в него. Вызывается только при apply, не в dry-run.
+      def definition_from_geometry(geometry, graph_id:, node_id:, name:)
+        definition = unique_definition(Sketchup.active_model, graph_id, node_id, name)
+        entities = definition.entities
+        write_faces(entities, geometry)
+        write_edges(entities, geometry)
+        write_vertices(entities, geometry)
+        write_instances(entities, geometry, graph_id: graph_id, node_id: node_id)
+        definition
       end
 
       # Удаляет контейнеры, которые GraphNodes создал для этой пары (граф, нода).
@@ -161,13 +173,17 @@ module GN
         end
       end
 
-      def write_instances(entities, geometry)
+      def write_instances(entities, geometry, graph_id: nil, node_id: nil)
         geometry.instances.each do |inst|
           next if inst.definition.nil?
 
           begin
             instance = entities.add_instance(inst.definition, inst.transformation)
             instance.name = inst.name if inst.name && !inst.name.empty?
+            if graph_id && node_id
+              instance.set_attribute(GN::DICT, 'graph_id', graph_id)
+              instance.set_attribute(GN::DICT, 'out_node', node_id)
+            end
           rescue StandardError
             next
           end
@@ -192,7 +208,9 @@ module GN
 
         # Пользовательская копия разделяет определение с выводом. Не редактируем
         # её: текущему выводу выделяем собственную версию, копия остаётся как есть.
-        if owner == key && definition.instances.any?
+        # Контейнеры самого GraphNodes не считаются пользовательскими копиями.
+        user_instances = definition.instances.reject { |inst| inst.get_attribute(GN::DICT, 'out_node') }
+        if owner == key && user_instances.any?
           suffix = 2
           suffix += 1 while model.definitions["#{base} ##{suffix}"]
           definition = model.definitions.add("#{base} ##{suffix}")

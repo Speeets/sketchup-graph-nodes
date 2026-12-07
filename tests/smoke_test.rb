@@ -686,6 +686,62 @@ module GN
           end
         end
 
+        check(results, '10s_instance_origin') do
+          graph = Graph.new(id: 't-instance-box', name: 't-instance-box')
+          graph.add_node('gn.input.origin', id: 'origin', params: { 'x' => 10.0, 'y' => 20.0, 'z' => 30.0 })
+          graph.add_node('gn.input.box', id: 'box', params: { 'instance' => true })
+          graph.add_node('gn.output.group', id: 'out', params: { 'name' => 'Instance box' })
+          graph.link('origin', 'origin', 'box', 'origin')
+          graph.link('box', 'geometry', 'out', 'geometry')
+
+          run = Run.new(graph, model, dry: true)
+          origin = run.node_outputs(graph.nodes['origin'])['origin']
+          expected = [10.0, 20.0, 30.0]
+          raise "origin units: #{origin}" unless origin.each_with_index.all? { |v, i| (v - expected[i]).abs < 1e-9 }
+          preview = run.node_outputs(graph.nodes['box'])['geometry']
+          raise 'dry-run должен оставить mesh' unless preview.points.length == 8 && preview.instances.empty?
+
+          first = GN::Evaluator.rebuild(graph, model: model)
+          raise "instance apply: #{first.inspect}" unless first['ok']
+          container = managed_containers(model, graph.id).first
+          instances = container.entities.grep(Sketchup::ComponentInstance)
+          raise "не один instance: #{instances.length}" unless instances.length == 1
+          definition = instances.first.definition
+          raise "граней в определении: #{definition.entities.grep(Sketchup::Face).length}" unless definition.entities.grep(Sketchup::Face).length == 6
+          bb = container.bounds
+          raise "origin в модели: #{bb.min.to_a}" unless (GN.to_mm(bb.min.x) - 10.0).abs < 0.01 &&
+                                                        (GN.to_mm(bb.min.y) - 20.0).abs < 0.01 &&
+                                                        (GN.to_mm(bb.min.z) - 30.0).abs < 0.01
+
+          graph.nodes['origin'].set_param('x', 50.0)
+          second = GN::Evaluator.rebuild(graph, model: model)
+          raise "instance re-apply: #{second.inspect}" unless second['ok']
+          current = managed_containers(model, graph.id).first
+          current_def = current.entities.grep(Sketchup::ComponentInstance).first.definition
+          copies = model.definitions.count { |d| d.name == current_def.name }
+          raise "повторный apply создал дубликаты определений: #{copies}" unless copies == 1 && current_def.name == definition.name
+          raise "origin не обновился: #{current.bounds.min.x}" unless (GN.to_mm(current.bounds.min.x) - 50.0).abs < 0.01
+
+          GN::Builder.erase_previous(model, graph.id, 'out')
+          model.definitions.remove(definition) rescue nil
+
+          cylinder_graph = Graph.new(id: 't-instance-cyl', name: 't-instance-cyl')
+          cylinder_graph.add_node('gn.primitives.cylinder', id: 'cyl',
+                                  params: { 'radius' => 30.0, 'height' => 720.0, 'segments' => 16, 'instance' => true })
+          cylinder_graph.add_node('gn.output.group', id: 'out')
+          cylinder_graph.link('cyl', 'geometry', 'out', 'geometry')
+          applied = GN::Evaluator.rebuild(cylinder_graph, model: model)
+          raise "cylinder instance: #{applied.inspect}" unless applied['ok']
+          cyl_container = managed_containers(model, cylinder_graph.id).first
+          cyl_instances = cyl_container.entities.grep(Sketchup::ComponentInstance)
+          cyl_def = cyl_instances.first.definition
+          raise "граней Cylinder: #{cyl_def.entities.grep(Sketchup::Face).length}" unless cyl_def.entities.grep(Sketchup::Face).length == 18
+          GN::Builder.erase_previous(model, cylinder_graph.id, 'out')
+          model.definitions.remove(cyl_def) rescue nil
+
+          { 'origin_mm' => [10, 20, 30], 'instance_faces' => 6, 'cylinder_faces' => 18, 'reused_definition' => true }
+        end
+
         check(results, '10f_примитивы_мебели') do
           # Cylinder: 12 сегментов -> 26 точек (2*12 + 2 центра), 14 граней
           # (12 боковых + 2 крышки); габарит в мм детерминирован.

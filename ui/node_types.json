@@ -111,6 +111,14 @@
         "label": "Начало, мм",
         "field": false,
         "required": false
+      },
+      {
+        "name": "instance",
+        "type": "bool",
+        "default": false,
+        "label": "Как экземпляр",
+        "field": false,
+        "required": false
       }
     ],
     "outputs": [
@@ -128,6 +136,62 @@
       "куб"
     ],
     "description": "Прямоугольный бокс — базовый примитив мебели (сиденье, царга, ножка)."
+  },
+  {
+    "type": "gn.input.origin",
+    "label": "Origin (координаты)",
+    "category": "Вход",
+    "inputs": [
+      {
+        "name": "x",
+        "type": "length_mm",
+        "default": 0.0,
+        "label": "X, мм",
+        "field": false,
+        "required": false,
+        "min": -100000,
+        "max": 100000,
+        "step": 10
+      },
+      {
+        "name": "y",
+        "type": "length_mm",
+        "default": 0.0,
+        "label": "Y, мм",
+        "field": false,
+        "required": false,
+        "min": -100000,
+        "max": 100000,
+        "step": 10
+      },
+      {
+        "name": "z",
+        "type": "length_mm",
+        "default": 0.0,
+        "label": "Z, мм",
+        "field": false,
+        "required": false,
+        "min": -100000,
+        "max": 100000,
+        "step": 10
+      }
+    ],
+    "outputs": [
+      {
+        "name": "origin",
+        "type": "vector_mm",
+        "label": "Начало, мм"
+      }
+    ],
+    "aliases": [
+      "начало",
+      "точка",
+      "position",
+      "origin",
+      "координаты",
+      "центр"
+    ],
+    "description": "Точка начала координат X/Y/Z в мм для Box, Cylinder и других нод."
   },
   {
     "type": "gn.input.value",
@@ -1108,6 +1172,14 @@
           0
         ],
         "label": "Начало, мм",
+        "field": false,
+        "required": false
+      },
+      {
+        "name": "instance",
+        "type": "bool",
+        "default": false,
+        "label": "Как экземпляр",
         "field": false,
         "required": false
       }

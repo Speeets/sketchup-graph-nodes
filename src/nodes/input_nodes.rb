@@ -55,7 +55,12 @@ module GN
       input 'size_y', type: :length_mm, default: 100.0, label: 'Ширина Y, мм', min: 1, max: 5000, step: 1
       input 'size_z', type: :length_mm, default: 100.0, label: 'Высота Z, мм', min: 1, max: 5000, step: 1
       input 'origin', type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
+      input 'instance', type: :bool, default: false, label: 'Как экземпляр'
       output 'geometry', type: :geometry, label: 'Геометрия'
+
+      def side_effects?
+        !!param('instance', false)
+      end
 
       def compute(ctx)
         sx = ctx.length('size_x', 100.0)
@@ -81,7 +86,38 @@ module GN
           [3, 0, 4, 7]  # лево
         ].each { |loop| geometry.add_face(loop) }
 
-        { 'geometry' => geometry }
+        { 'geometry' => instance_output(ctx, geometry, 'Box') }
+      end
+
+      private
+
+      def instance_output(ctx, geometry, label)
+        return geometry if ctx.dry_run? || !ctx.boolean('instance', false)
+
+        definition = GN::Builder.definition_from_geometry(
+          geometry, graph_id: ctx.graph_id, node_id: @id, name: label
+        )
+        result = GN::Geometry.new
+        result.instances << GN::Instance.new(definition, Geom::Transformation.new, definition.name)
+        result
+      end
+    end
+
+    # Отдельная точка начала координат: подключается к origin примитивов.
+    class OriginPoint < GN::Node
+      register 'gn.input.origin', label: 'Origin (координаты)', category: 'Вход',
+        aliases: ['начало', 'точка', 'position', 'origin', 'координаты', 'центр'],
+        description: 'Точка начала координат X/Y/Z в мм для Box, Cylinder и других нод.'
+
+      input 'x', type: :length_mm, default: 0.0, label: 'X, мм', min: -100_000, max: 100_000, step: 10
+      input 'y', type: :length_mm, default: 0.0, label: 'Y, мм', min: -100_000, max: 100_000, step: 10
+      input 'z', type: :length_mm, default: 0.0, label: 'Z, мм', min: -100_000, max: 100_000, step: 10
+      output 'origin', type: :vector_mm, label: 'Начало, мм'
+
+      def compute(ctx)
+        # vector_mm передаёт миллиметры до границы входа Box/Cylinder;
+        # ctx.length здесь не нужен — иначе получим двойную конверсию.
+        { 'origin' => [ctx.number('x', 0.0), ctx.number('y', 0.0), ctx.number('z', 0.0)] }
       end
     end
 

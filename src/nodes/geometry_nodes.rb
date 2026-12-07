@@ -17,7 +17,12 @@ module GN
       input 'height',   type: :length_mm, default: 100.0, label: 'Высота, мм', min: 1, max: 5000, step: 1
       input 'segments', type: :int,       default: 16,    label: 'Сегменты',   min: 3, max: 128,   step: 1
       input 'origin',   type: :vector_mm, default: [0, 0, 0], label: 'Начало, мм'
+      input 'instance', type: :bool, default: false, label: 'Как экземпляр'
       output 'geometry', type: :geometry, label: 'Геометрия'
+
+      def side_effects?
+        !!param('instance', false)
+      end
 
       def compute(ctx)
         r    = ctx.length('radius', 25.0)
@@ -45,7 +50,20 @@ module GN
         geometry.add_face((0...n).to_a.reverse)          # низ
         geometry.add_face((n...(2 * n)).to_a)            # верх
 
-        { 'geometry' => geometry }
+        { 'geometry' => instance_output(ctx, geometry, 'Cylinder') }
+      end
+
+      private
+
+      def instance_output(ctx, geometry, label)
+        return geometry if ctx.dry_run? || !ctx.boolean('instance', false)
+
+        definition = GN::Builder.definition_from_geometry(
+          geometry, graph_id: ctx.graph_id, node_id: @id, name: label
+        )
+        result = GN::Geometry.new
+        result.instances << GN::Instance.new(definition, Geom::Transformation.new, definition.name)
+        result
       end
     end
 
